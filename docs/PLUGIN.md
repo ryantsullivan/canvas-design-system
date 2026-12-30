@@ -149,6 +149,11 @@ The owner turns it on once per repository: Settings, Pages, and "GitHub Actions"
 `https://<owner>.github.io/<plugin>/`. The commit is written out, so nothing that changes here changes a site before
 its repository takes the new commit.
 
+`node plugin/suite.mjs <canvas-suite repository> <folder with the canvases> --out <folder>` builds the page of the whole
+suite, for the repository of the marketplace. Each canvas shows the title and the main picture from its own
+`site/site.json`, and one without that file is left out. One that `marketplace.json` does not list shows "Not released
+yet". The install steps and the help come from the README of the marketplace.
+
 ## The engine
 
 - `scripts/` holds three files: `<name>-engine`, a few lines of shell, `<name>-engine-linux` and
