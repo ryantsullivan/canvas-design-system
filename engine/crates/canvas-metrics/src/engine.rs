@@ -12,7 +12,7 @@ use crate::error::{Code, Problem, Result, fail};
 use crate::lines::{Metric, Model, Shown, is_currency};
 use crate::ops;
 use crate::question::{
-    Answer, Asked, Checked, Column, Filter, Note, NoteCode, Question, Top, Unworkable, Value,
+    Answer, Asked, Checked, Column, Filter, Lacks, Note, NoteCode, Question, Top, Unworkable, Value,
 };
 use crate::ranges::{self, Cut, MOST_SHOWN};
 use crate::rows::{Coded, Kept, Reach, part_shown, part_value, work_out};
@@ -1670,11 +1670,10 @@ impl<'a> Asking<'a> {
         Ok(out)
     }
 
-    /// Whether a leaf counts for days after this one, in a period of the answer.
-    fn goes_past(&self, leaf: &Leaf, until: Day) -> bool {
-        let Some(reach) = self.reaches.get(&leaf.table).filter(|_| adds_over_time(leaf)) else {
-            return false;
-        };
+    /// Up to which day a leaf counts, and how many of its days come after this one. `None` when none does, in all of the
+    /// periods of the answer.
+    fn goes_past(&self, leaf: &Leaf, until: Day) -> Option<(Day, Lacks)> {
+        let reach = self.reaches.get(&leaf.table).filter(|_| adds_over_time(leaf))?;
         let calendar = &self.schema.model.calendar;
         let mut last = if reach.sure { reach.last } else { Day::MAX };
         // What is cut at a day still has all of the month that a row on its first day stands for.
@@ -1690,15 +1689,23 @@ impl<'a> Asking<'a> {
         if self.from == self.to {
             // The question does not say which days, so it is about all of them.
             let whole = reach.last.max(until);
-            return last.min(calendar.end(whole, Unit::Year) - 1) > until;
+            let last = last.min(calendar.end(whole, Unit::Year) - 1);
+            let lacks = Lacks { days: last - until, of: last - reach.first + 1 };
+            return (last > until).then_some((last, lacks));
         }
         let periods = self.periods(self.parts(|i| leaf.keep[i]));
         let runs = self.runs_of(&leaf.conditions, Some(&periods));
-        runs.iter().flatten().any(|(from, to)| {
-            *from <= last.min(if reach.sure { last } else { reach.first })
-                && *to > reach.first
-                && last.min(to - 1) > until
-        })
+        let mut past = None;
+        for (from, to) in runs.iter().flatten() {
+            let end = last.min(to - 1);
+            if *from <= last.min(if reach.sure { last } else { reach.first }) && *to > reach.first {
+                let (upto, lacks) = past.get_or_insert((end, Lacks { days: 0, of: 0 }));
+                *upto = end.max(*upto);
+                lacks.of += end - from.max(&reach.first) + 1;
+                lacks.days += (end - until.max(from - 1)).max(0);
+            }
+        }
+        past.filter(|(_, lacks)| lacks.days > 0)
     }
 
     /// Whether a leaf also counts for days before the one on which the last of the tables begins, in a period that has
@@ -2018,14 +2025,14 @@ impl<'a> Asking<'a> {
             };
             let mut note = |code, message: &str, until| {
                 let (metric, message) = (name.clone(), message.to_string());
-                notes.push(Note { code, metric, message, until });
+                notes.push(Note { code, metric, message, until, lacks: None });
             };
             let mut as_of = None;
             cell.leaves(&mut |i| as_of = as_of.or(leaves[i].as_of));
             if own(&|found| found.cut) {
                 note(
                     NoteCode::PartPeriod,
-                    "The last period is not over. The earlier one is counted up to the same day.",
+                    "The last period is not over, so it is compared with the same days of the earlier one.",
                     as_of,
                 );
             }
@@ -2046,7 +2053,7 @@ impl<'a> Asking<'a> {
                     stops |= !leaf.steps.is_empty();
                     let free = Leaf { steps: Vec::new(), ..leaf.clone() };
                     let up_to = leaf.steps.iter().any(|step| matches!(step, Step::UpTo(_)));
-                    if long.is_none() && !up_to && self.goes_past(&free, until) {
+                    if long.is_none() && !up_to && self.goes_past(&free, until).is_some() {
                         long = Some(leaf.table);
                     }
                 });
@@ -2097,19 +2104,22 @@ impl<'a> Asking<'a> {
             if let Some((until, short)) = even {
                 let mut long = None;
                 cell.leaves(&mut |i| {
-                    if long.is_none() && self.goes_past(&leaves[i], until) {
-                        long = Some(leaves[i].table);
+                    if long.is_none() {
+                        long =
+                            self.goes_past(&leaves[i], until).map(|past| (leaves[i].table, past));
                     }
                 });
-                if let Some(long) = long {
+                if let Some((long, (last, lacks))) = long {
                     let name = |table: usize| &self.schema.tables[table].name;
                     let message = format!(
-                        "{} ends on {}, and {} also counts for the days after it.",
+                        "{} has numbers up to {}, and {} up to {}.",
                         name(short),
                         calendar.name(until, Unit::Day),
                         name(long),
+                        calendar.name(last, Unit::Day),
                     );
                     note(NoteCode::UnevenEnd, &message, Some(until));
+                    notes.last_mut().unwrap().lacks = Some(lacks);
                 }
             }
         }

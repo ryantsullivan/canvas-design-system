@@ -144,6 +144,8 @@ export interface MetricNote {
   message: string;
   /** The last day that is counted, or that every table has. */
   until?: MetricDay;
+  /** With `uneven_end`: how many days the one table is without, of those that the other counts. */
+  lacks?: { days: number; of: number };
 }
 
 export interface MetricProblem {

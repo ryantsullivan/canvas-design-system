@@ -206,8 +206,8 @@ best_month = MAX(revenue BY Calendar[Month])
   with 1 to 15 February a year ago, and the answer says so in its notes. The data ends on the first day at which one
   of the metric's tables ends, or on the question's `as_of`. Tables that are only looked up, such as the shops, do not count for this.
 - **Two tables that end on different days are not even, and the answer says so.** With sales up to 15 February beside a
-  target for February or for the year, the target gets the note `uneven_end` and the day. Nothing is cut or spread
-  by itself. `target UP TO Sales` leaves out the targets dated after the last sale, so it moves with the data. A target
+  target for February or for the year, the target gets the note `uneven_end` with the day, and in
+  `lacks` how many of the target's days have no sales yet. Nothing is cut or spread by itself. `target UP TO Sales` leaves out the targets dated after the last sale, so it moves with the data. A target
   for a whole month that has begun still counts in full, since its rows do not say how it is spread over the
   days, and keeps its note.
 - **A table whose rows are all dated on the first day of a month, quarter or year has a row for each whole one.** Its data
