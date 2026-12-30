@@ -28,7 +28,16 @@ describe('the site of the suite', () => {
     put('suite/.claude-plugin/marketplace.json', '{"plugins":[{"name":"doc-canvas"}]}');
     put(
       'suite/site/site.json',
-      JSON.stringify({ title: 'Canvases', text: 'Make {things}.', search: 'All', together: [] }),
+      JSON.stringify({
+        title: 'Canvases',
+        text: 'Make {things}.',
+        search: 'All',
+        together: [],
+        soon: [
+          { name: 'flow-canvas', title: 'Flows', text: 'Later.' },
+          { name: 'deck-canvas', title: 'Decks to come', text: 'Later.' },
+        ],
+      }),
     );
     put(
       'suite/README.md',
@@ -48,6 +57,13 @@ describe('the site of the suite', () => {
     expect(page.split('id="deck"')[1]).toContain('Not released yet');
     expect(page).not.toContain('sheet-canvas');
     expect(Object.keys(copies)).toContain('pictures/doc-canvas.png');
+  });
+
+  it('says what is coming, until it has a site', () => {
+    const { files, copies } = suite(join(root, 'suite'), root);
+    expect(files['index.html']).toContain('<h3>Flows</h3><p>Later.</p>');
+    expect(files['index.html']).not.toContain('Decks to come');
+    expect(Object.keys(copies)).toContain('icons/flow-canvas.svg');
   });
 
   it('takes the steps from the README, and keeps the words of a link within it', () => {

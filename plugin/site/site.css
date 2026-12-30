@@ -298,6 +298,32 @@ header nav a[aria-current] {
 .canvas :focus-visible {
   outline-color: currentColor;
 }
+/* The canvases to come, on the ground of the top of the page. */
+.soon {
+  background: var(--ground);
+  color: var(--on-ground);
+  padding-block: clamp(2.5rem, 6vw, 5rem);
+}
+.soon .in > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 2rem clamp(1.5rem, 5vw, 4.5rem);
+  margin-top: 1.75rem;
+}
+.soon .in > div > div {
+  display: flex;
+  gap: 1.25rem;
+  align-items: flex-start;
+}
+.soon img {
+  flex: none;
+  width: clamp(4rem, 8vw, 6rem);
+  height: auto;
+}
+.soon p {
+  margin-top: 0.4rem;
+  max-width: 40ch;
+}
 .together {
   margin-block: clamp(3rem, 7vw, 6rem);
 }

@@ -33,6 +33,7 @@ import { escape, inline, markdown } from './site-markdown.mjs';
  * @property {string} title the promise at the top
  * @property {string} text what the suite is, with {things} for what the canvases make
  * @property {string} search what the site is, for a search engine
+ * @property {{ name: string, title: string, text: string }[]} [soon] canvases to come, until they have a site
  * @property {{ title: string, text: string }[]} together what the canvases share
  */
 
@@ -92,6 +93,10 @@ export function suite(repo, folder) {
     };
   });
 
+  const soon = (site.soon ?? []).filter(({ name }) => !here.some((one) => one.name === name));
+  for (const { name } of soon)
+    copies[`icons/${name}.svg`] = join(design, `plugin-icons/${name}.svg`);
+
   const start = all.findIndex((s) => s.title === 'Install');
   const install = must(all[start], 'section Install in README.md');
   const rest = all.slice(start + 1);
@@ -130,6 +135,16 @@ export function suite(repo, folder) {
 <div class="go"><a class="button" href="#install">Install</a></div>
 <div class="tiles">${canvases.map((c) => c.tile).join('')}</div></div></section>
 ${canvases.map((c) => c.band).join('\n')}
+${
+  soon.length
+    ? `<section class="soon" id="soon"><div class="in"><h2>Coming soon</h2><div>${soon
+        .map(
+          (one) =>
+            `<div><img src="icons/${one.name}.svg" alt="" width="96" height="96"><div><h3>${escape(one.title)}</h3><p>${inline(one.text)}</p></div></div>`,
+        )
+        .join('')}</div></div></section>`
+    : ''
+}
 <div class="in">
 <section class="together"><h2>What they share</h2><div>${site.together
     .map((one) => `<div><h3>${escape(one.title)}</h3><p>${inline(one.text)}</p></div>`)
