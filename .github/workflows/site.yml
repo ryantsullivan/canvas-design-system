@@ -1,8 +1,8 @@
 name: Documentation site
 
-# Builds the documentation site of a canvas plugin and puts it on the plugin's GitHub Pages. Each plugin's
-# repository calls this from a small workflow of its own; docs/PLUGIN.md has it. A pull request only builds
-# the site, so one that no longer fits the README is found before it is merged.
+# Builds the documentation site of a canvas plugin and keeps it for GitHub Pages. Each plugin's repository calls
+# this from a small workflow of its own, which publishes it from main; docs/PLUGIN.md has it. This part can only
+# read, since pull requests run it too, so that a site that no longer fits the README is found before a merge.
 on:
   workflow_call:
     inputs:
@@ -35,21 +35,3 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
-
-  publish:
-    name: Publish the site
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
-    concurrency:
-      group: pages
-    steps:
-      - id: pages
-        uses: actions/deploy-pages@v5
