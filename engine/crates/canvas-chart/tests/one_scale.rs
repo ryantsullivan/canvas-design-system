@@ -31,8 +31,13 @@ fn what_a_scale_ends_at_goes_by_no_size() {
         let [small, large] =
             [120, 700].map(|height| draw(kind, &[1400.0, 900.0], json!({}), Value::Null, height));
         assert_eq!(small["scale"], large["scale"], "{kind}");
-        // The steps of a waterfall stand on each other.
-        let most = if kind == "waterfall" { 2500.0 } else { 1500.0 };
+        let most = match kind {
+            // Its steps stand on each other.
+            "waterfall" => 2500.0,
+            // It begins near its dots, so its steps are smaller.
+            "scatter" => 1400.0,
+            _ => 1500.0,
+        };
         assert_eq!(small["scale"][1], most, "{kind}: {}", small["scale"]);
     }
     let own = draw("column", &[1400.0], json!({ "value": { "max": 5000 } }), Value::Null, 300);

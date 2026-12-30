@@ -401,6 +401,24 @@ fn months_all_take_two_lines_when_one_has_to() {
 }
 
 #[test]
+fn no_year_is_cut_under_the_columns() {
+    let quarters: Vec<String> =
+        (0..8).map(|q| format!("Q{} FY{}", q % 4 + 1, 2025 + q / 4)).collect();
+    let categories: Vec<Value> = quarters.iter().map(|name| json!({ "text": name })).collect();
+    let data = json!({ "categories": categories, "series": [{ "name": "S", "values": [1, 2, 3, 4, 5, 6, 7, 8] }] });
+    let spec = json!({ "type": "column", "series": series(1) });
+    let (mut in_two_lines, mut left_out) = (0, 0);
+    for width in (300..800).step_by(4) {
+        let found = texts(&chart(spec.clone(), data.clone(), f64::from(width), 260.0, true).svg);
+        let of = |words: &str| found.iter().filter(|text| text.3 == words).count();
+        assert!(!found.iter().any(|text| text.3.contains('…')), "{width}: {found:?}");
+        in_two_lines += usize::from(of("FY2025") == 4);
+        left_out += usize::from(of("Q1 FY2025") == 1 && of("Q2 FY2025") == 0);
+    }
+    assert!(in_two_lines > 0 && left_out > 0, "{in_two_lines} {left_out}");
+}
+
+#[test]
 fn labels_stay_in_the_picture_and_off_each_other() {
     let days: Vec<Value> = (1..=31)
         .map(|d| json!({ "text": format!("2027-01-{d:02}"), "number": 46_387 + d, "date": true }))

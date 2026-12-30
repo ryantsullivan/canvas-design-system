@@ -82,6 +82,8 @@ pub struct Want {
     pub span: Option<(f64, f64)>,
     /// Marks grow from zero, so it is always in sight.
     pub zero: bool,
+    /// An axis of dots alone follows them sooner than one of lines, whose steepness says how much changes.
+    pub dots: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
     /// About how many steps there is room for.
@@ -97,10 +99,11 @@ impl Scale {
     pub fn shown(want: Want, format: Option<&NumberFormat>, short: Option<&Short>) -> Self {
         let (mut lo, mut hi) = want.span.unwrap_or((0.0, 1.0));
         // Close values far from zero would read as a flat line, so such an axis starts nearer to
-        // them. This is Excel's own rule.
+        // them. For lines this is Excel's own rule. Between dots it is the pattern that counts, so only
+        // those that come near zero have it in sight.
         let from_zero = want.zero || lo <= 0.0 && hi >= 0.0 || {
             let (near, far) = (lo.abs().min(hi.abs()), lo.abs().max(hi.abs()));
-            far - near > far / 6.0
+            far - near > far * if want.dots { 2.0 / 3.0 } else { 1.0 / 6.0 }
         };
         if from_zero {
             (lo, hi) = (lo.min(0.0), hi.max(0.0));
@@ -238,7 +241,14 @@ mod tests {
             ["$2.48M", "-$180K", "$65K", "$1M", "$640", "$0", "$1.5B"]
         );
         let axis = |hi: f64| {
-            let want = Want { span: Some((0.0, hi)), zero: true, min: None, max: None, steps: 4 };
+            let want = Want {
+                span: Some((0.0, hi)),
+                zero: true,
+                dots: false,
+                min: None,
+                max: None,
+                steps: 4,
+            };
             Scale::shown(want, None, Some(&money)).labels
         };
         assert_eq!(axis(1_000_000.0), ["$0", "$0.25M", "$0.50M", "$0.75M", "$1.00M"]);
@@ -247,7 +257,7 @@ mod tests {
     }
 
     fn scale(span: (f64, f64), zero: bool) -> Scale {
-        let want = Want { span: Some(span), zero, min: None, max: None, steps: 5 };
+        let want = Want { span: Some(span), zero, dots: false, min: None, max: None, steps: 5 };
         Scale::new(want, None)
     }
 
@@ -271,12 +281,28 @@ mod tests {
     }
 
     #[test]
+    fn dots_that_keep_away_from_zero_fill_their_axis() {
+        let axis = |span| {
+            let want =
+                Want { span: Some(span), zero: false, dots: true, min: None, max: None, steps: 5 };
+            let scale = Scale::new(want, None);
+            (scale.min, scale.max)
+        };
+        assert_eq!(axis((3.3, 4.7)), (3.0, 5.0));
+        assert_eq!(axis((-41.0, -28.0)), (-45.0, -25.0));
+        assert_eq!(axis((2.0, 9.0)).0, 0.0);
+        assert_eq!(axis((-3.0, 9.0)).0, -5.0);
+        assert_eq!(scale((3.3, 4.7), false).min, 0.0);
+    }
+
+    #[test]
     fn one_value_none_and_ends_that_cross_still_make_an_axis() {
         for span in [(5.0, 5.0), (0.0, 0.0), (-5.0, -5.0)] {
             let scale = scale(span, false);
             assert!(scale.min < scale.max && scale.ticks.len() > 1, "{scale:?}");
         }
-        let want = Want { span: None, zero: true, min: Some(9.0), max: Some(2.0), steps: 5 };
+        let want =
+            Want { span: None, zero: true, dots: false, min: Some(9.0), max: Some(2.0), steps: 5 };
         let scale = Scale::new(want, None);
         assert_eq!((scale.min, scale.max), (0.0, 1.0));
     }
@@ -286,7 +312,14 @@ mod tests {
         let whole = NumberFormat::parse("#,##0").unwrap();
         for steps in 2..=8 {
             for top in [3.0, 7.0, 10.0, 24.0, 99.0] {
-                let want = Want { span: Some((0.0, top)), zero: true, min: None, max: None, steps };
+                let want = Want {
+                    span: Some((0.0, top)),
+                    zero: true,
+                    dots: false,
+                    min: None,
+                    max: None,
+                    steps,
+                };
                 let scale = Scale::new(want, Some(&whole));
                 for (tick, label) in scale.ticks.iter().zip(&scale.labels) {
                     assert_eq!(tick.to_string(), *label, "{scale:?}");
@@ -298,7 +331,14 @@ mod tests {
     #[test]
     fn labels_never_repeat() {
         let whole = NumberFormat::parse("$#,##0").unwrap();
-        let want = Want { span: Some((0.0, 2.0)), zero: true, min: None, max: None, steps: 5 };
+        let want = Want {
+            span: Some((0.0, 2.0)),
+            zero: true,
+            dots: false,
+            min: None,
+            max: None,
+            steps: 5,
+        };
         let scale = Scale::new(want, Some(&whole));
         assert_eq!(scale.labels, ["$0", "$1", "$2"]);
     }
@@ -306,19 +346,39 @@ mod tests {
     #[test]
     fn a_dash_for_zero_does_not_hide_rounding() {
         let format = NumberFormat::parse("#,##0;(#,##0);\"-\"").unwrap();
-        let want = Want { span: Some((0.0, 10.0)), zero: true, min: None, max: None, steps: 4 };
+        let want = Want {
+            span: Some((0.0, 10.0)),
+            zero: true,
+            dots: false,
+            min: None,
+            max: None,
+            steps: 4,
+        };
         assert_eq!(Scale::new(want, Some(&format)).labels, ["-", "2", "4", "6", "8", "10"]);
     }
 
     #[test]
     fn an_axis_finer_than_its_format_shows_the_numbers_themselves() {
         let whole = NumberFormat::parse("0").unwrap();
-        let want =
-            Want { span: Some((1.3, 1.7)), zero: false, min: Some(1.2), max: Some(1.8), steps: 3 };
+        let want = Want {
+            span: Some((1.3, 1.7)),
+            zero: false,
+            dots: false,
+            min: Some(1.2),
+            max: Some(1.8),
+            steps: 3,
+        };
         let scale = Scale::new(want, Some(&whole));
         assert_eq!(scale.labels, ["1.2", "1.4", "1.6", "1.8"]);
         let percent = NumberFormat::parse("0%").unwrap();
-        let want = Want { span: Some((0.0, 0.004)), zero: true, min: None, max: None, steps: 4 };
+        let want = Want {
+            span: Some((0.0, 0.004)),
+            zero: true,
+            dots: false,
+            min: None,
+            max: None,
+            steps: 4,
+        };
         let labels = Scale::new(want, Some(&percent)).labels;
         assert_eq!(labels, ["0.0%", "0.1%", "0.2%", "0.3%", "0.4%"]);
     }

@@ -220,6 +220,10 @@ choices for every kind. The search finds all of them.
 
 A number format is the name of one, such as `currency0`, or its code.
 
+**Where an axis starts:** bars and areas at zero. Lines too, unless their values are close together and far from it.
+A scatter follows its dots much sooner, since it is their pattern that counts: only when the least value is no more than a
+third of the greatest does its axis start at zero.
+
 **Not a setting:** starting at zero (a rule, overruled by `value.min`), the fiscal year (in the model), a running total or
 a share (in the metric), and details on hover. **Left out on purpose:** the set of colors and the font (both the kit's), a
 slider for zooming, and backgrounds, borders and shadows.

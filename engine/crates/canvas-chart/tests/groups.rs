@@ -57,6 +57,18 @@ fn names_of_bars_stand_upright_or_are_left_out_and_that_is_said() {
 }
 
 #[test]
+fn values_without_room_on_any_bar_are_told() {
+    let all = json!({ "labels": { "show": "all" } });
+    let said = |kind, width| draw(kind, all.clone(), width)["notes"].clone();
+    assert_eq!(
+        said("column", 110),
+        json!(["Wider, this chart names each bar.", "Wider, this chart shows its values."])
+    );
+    assert_eq!(said("column", 600), json!([]));
+    assert_eq!(said("bar", 600), json!([]));
+}
+
+#[test]
 fn an_order_by_size_keeps_groups_together() {
     let drawn = draw("column", json!({ "sort": "down" }), 600);
     let found = labels(&drawn);

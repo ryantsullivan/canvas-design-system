@@ -282,6 +282,7 @@ impl Canvas<'_> {
                 span
             },
             zero: grown,
+            dots: false,
             min: if mirror { max.map(|max| -max) } else { axis.and_then(|a| a.min) },
             max,
             steps,
@@ -374,10 +375,14 @@ impl Canvas<'_> {
         if self.spec.series.iter().any(|s| s.labels) && !self.stacked() && !layout.sideways {
             self.take_marks(&marks, &layout);
         }
+        let mut room = Room::default();
         for s in 0..marks.len() {
             if self.spec.series[s].labels {
-                self.value_labels(s, &marks, &layout);
+                self.value_labels(s, &marks, &layout, &mut room);
             }
+        }
+        if let Some(note) = room.note() {
+            self.out.notes.push(note.into());
         }
         if self.spec.more.totals && self.stacked() && !self.percent() {
             self.stack_totals(&marks, &layout);
@@ -709,6 +714,13 @@ impl Canvas<'_> {
                 }
                 false => most,
             };
+            // A year that is cut makes every year look alike, so then some names are left out and none is cut.
+            let cuts_a_number = |name: &String| {
+                let own = text::wrap(name, size, false, band - PAD, 2).join(" ");
+                let words = own.split_whitespace().zip(name.split_whitespace());
+                let mut cut = words.filter(|(shown, word)| shown != word).map(|(_, word)| word);
+                cut.any(|word| word.contains(|c: char| c.is_ascii_digit()))
+            };
             let names: Vec<String> =
                 full.iter().map(|name| text::shorten(name, size, false, most)).collect();
             let widest = self.widest(&names);
@@ -716,48 +728,51 @@ impl Canvas<'_> {
             let stand = |c: usize, name: &str| {
                 within(middles[c], text::width(name, size, false) / 2.0, start, end)
             };
-            let lines: Vec<(usize, Vec<String>)> =
-                if dates.is_none() && band >= 44.0 && widest > band - PAD {
-                    let wrap = |c: usize| text::wrap(&full[c], size, false, band - PAD, 2);
-                    let mut lines: Vec<_> = (0..count).map(|c| (c, wrap(c))).collect();
-                    // Labels of the same make, such as `Jun 2026` and `Jul 2026`, all take two lines
-                    // when one has to.
-                    if full.iter().all(|name| name.split_whitespace().count() == 2) {
-                        for (c, own) in lines.iter_mut().filter(|(_, own)| own.len() == 1) {
-                            *own = full[*c].split_whitespace().map(str::to_string).collect();
-                        }
+            let lines: Vec<(usize, Vec<String>)> = if dates.is_none()
+                && band >= 44.0
+                && widest > band - PAD
+                && !full.iter().any(cuts_a_number)
+            {
+                let wrap = |c: usize| text::wrap(&full[c], size, false, band - PAD, 2);
+                let mut lines: Vec<_> = (0..count).map(|c| (c, wrap(c))).collect();
+                // Labels of the same make, such as `Jun 2026` and `Jul 2026`, all take two lines
+                // when one has to.
+                if full.iter().all(|name| name.split_whitespace().count() == 2) {
+                    for (c, own) in lines.iter_mut().filter(|(_, own)| own.len() == 1) {
+                        *own = full[*c].split_whitespace().map(str::to_string).collect();
                     }
-                    lines
-                } else {
-                    // Every second label, or every fifth: as many as stand clear of each other.
-                    let mut every = 1;
-                    let clear = |every: usize| {
-                        let shown: Vec<usize> = (0..count).step_by(every).collect();
-                        shown.windows(2).all(|pair| {
-                            let widths = text::width(&names[pair[0]], size, false)
-                                + text::width(&names[pair[1]], size, false);
-                            stand(pair[1], &names[pair[1]]) - stand(pair[0], &names[pair[0]])
-                                >= widths / 2.0 + size * 0.7
-                        })
-                    };
-                    while every < count && !clear(every) {
-                        every += 1;
-                    }
-                    let mut shown: Vec<usize> = (0..count).step_by(every).collect();
-                    if dates.is_some() && every > 1 {
-                        // Dates that lie unevenly are taken one by one.
-                        shown = Vec::new();
-                        let mut taken = f64::MIN;
-                        for (c, name) in names.iter().enumerate() {
-                            let half = text::width(name, size, false) / 2.0;
-                            if stand(c, name) - half >= taken + size * 0.7 {
-                                taken = stand(c, name) + half;
-                                shown.push(c);
-                            }
-                        }
-                    }
-                    shown.into_iter().map(|c| (c, vec![names[c].clone()])).collect()
+                }
+                lines
+            } else {
+                // Every second label, or every fifth: as many as stand clear of each other.
+                let mut every = 1;
+                let clear = |every: usize| {
+                    let shown: Vec<usize> = (0..count).step_by(every).collect();
+                    shown.windows(2).all(|pair| {
+                        let widths = text::width(&names[pair[0]], size, false)
+                            + text::width(&names[pair[1]], size, false);
+                        stand(pair[1], &names[pair[1]]) - stand(pair[0], &names[pair[0]])
+                            >= widths / 2.0 + size * 0.7
+                    })
                 };
+                while every < count && !clear(every) {
+                    every += 1;
+                }
+                let mut shown: Vec<usize> = (0..count).step_by(every).collect();
+                if dates.is_some() && every > 1 {
+                    // Dates that lie unevenly are taken one by one.
+                    shown = Vec::new();
+                    let mut taken = f64::MIN;
+                    for (c, name) in names.iter().enumerate() {
+                        let half = text::width(name, size, false) / 2.0;
+                        if stand(c, name) - half >= taken + size * 0.7 {
+                            taken = stand(c, name) + half;
+                            shown.push(c);
+                        }
+                    }
+                }
+                shown.into_iter().map(|c| (c, vec![names[c].clone()])).collect()
+            };
             let deep = lines.iter().map(|(_, l)| l.len()).max().unwrap_or(1) as f64;
             area.bottom -= size * (1.2 + (deep - 1.0) * 1.25) + PAD;
             for (c, lines) in lines {
@@ -1113,7 +1128,13 @@ impl Canvas<'_> {
 
     /// A label that would lie on another mark or label is left out: the pointer and the table still
     /// have its value.
-    fn value_labels(&mut self, series: usize, marks_of: &[Vec<Option<Reach>>], layout: &Layout) {
+    fn value_labels(
+        &mut self,
+        series: usize,
+        marks_of: &[Vec<Option<Reach>>],
+        layout: &Layout,
+        found: &mut Room,
+    ) {
         let marks = &marks_of[series];
         let size = self.look.size;
         let side = self.side(series);
@@ -1145,6 +1166,12 @@ impl Canvas<'_> {
                 let (across, length) = ((from + to) / 2.0, (to - from).abs());
                 let (room, depth) = if layout.sideways { (length, each) } else { (each, length) };
                 if wide + 6.0 > room || size + 4.0 > depth {
+                    // A part of nothing has no room at any size.
+                    if kind == Kind::Column && length > 0.0 {
+                        let is_thin =
+                            if layout.sideways { size + 4.0 > each } else { wide + 6.0 > each };
+                        found.none(is_thin, layout.sideways);
+                    }
                     continue;
                 }
                 let (x, y) = layout.at(along, across);
@@ -1156,9 +1183,11 @@ impl Canvas<'_> {
                     Kind::Area => crate::mix(self.color(series), self.look.surface, 0.25),
                     _ => self.point_color(series, c),
                 };
+                found.is_shown = true;
                 self.write_label(x, y + size * 0.35, "middle", ink(fill), &label);
             } else if layout.sideways {
                 if size > each + 2.0 {
+                    found.none(true, true);
                     continue;
                 }
                 let side_of_dots = self.outer(marks_of, series, c);
@@ -1320,6 +1349,34 @@ impl Canvas<'_> {
         }
         self.out.nearest = true;
         self.out.skipped = count - shown.len();
+    }
+}
+
+/// Whether the values that somebody asked for found room on their bars.
+#[derive(Default)]
+struct Room {
+    is_shown: bool,
+    is_too_narrow: bool,
+    is_too_low: bool,
+}
+
+impl Room {
+    /// A value that is left out: because its bar is too thin for it, or because of the bar's length.
+    fn none(&mut self, is_thin: bool, sideways: bool) {
+        // Bars that lie down get thicker as the chart gets taller.
+        let narrow = is_thin != sideways;
+        self.is_too_narrow |= narrow;
+        self.is_too_low |= !narrow;
+    }
+
+    /// What to say where not one of them is there. A few are seen to be missing.
+    fn note(&self) -> Option<&'static str> {
+        match self {
+            Self { is_shown: true, .. } => None,
+            Self { is_too_narrow: true, .. } => Some("Wider, this chart shows its values."),
+            Self { is_too_low: true, .. } => Some("Taller, this chart shows its values."),
+            _ => None,
+        }
     }
 }
 

@@ -75,6 +75,7 @@ impl Canvas<'_> {
             let want = Want {
                 span,
                 zero: false,
+                dots: true,
                 min: axis.and_then(|a| a.min),
                 max: axis.and_then(|a| a.max),
                 steps,
