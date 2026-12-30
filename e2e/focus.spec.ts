@@ -101,3 +101,18 @@ test('words typed while a menu goes land in the field that was clicked', async (
   await expect(field).toHaveValue('one two');
   await expect(before).toHaveValue('');
 });
+
+test('a dialog closed by a press outside gives the keys back', async ({ page }) => {
+  await page.goto('/commands.html');
+  const item = page.getByRole('button', { name: 'An item' });
+  const dialog = page.getByRole('dialog');
+  for (const keys of ['Control+k', 'Control+/']) {
+    await item.press(keys);
+    await expect(dialog).toBeVisible();
+    // It listens for presses from just after it has opened.
+    await page.waitForTimeout(50);
+    await page.mouse.click(5, 5);
+    await expect(dialog).toHaveCount(0);
+    await expect(item).toBeFocused();
+  }
+});
