@@ -150,6 +150,11 @@ impl ModelFile {
                 }
                 _ => None,
             })
+            .flat_map(|(from, to, link)| {
+                let back = link.both.then(|| (to.clone(), from.clone(), link));
+                [Some((from, to, link)), back]
+            })
+            .flatten()
             .collect();
         let reach = |start: &BTreeSet<String>, forward: bool| {
             let mut all = start.clone();
