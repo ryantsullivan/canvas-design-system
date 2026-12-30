@@ -206,6 +206,13 @@ export function ContextMenu({
           if (e.currentTarget.contains(e.target as Element)) follow(e.nativeEvent);
         }}
         onPointerDown={(e) => {
+          // A dialog in the page is no part of what has the menu. Only the menu's own long press is told so: stopping the
+          // event would keep it from the dialog too, which closes at a press outside it.
+          if (!e.currentTarget.contains(e.target as Node)) {
+            now.touch = null;
+            e.defaultPrevented = true;
+            return;
+          }
           if (press && !disabled && !e.defaultPrevented) press.taken = true;
           now.touch =
             disabled || e.pointerType === 'mouse'
