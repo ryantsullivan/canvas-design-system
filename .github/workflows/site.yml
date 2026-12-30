@@ -1,0 +1,55 @@
+name: Documentation site
+
+# Builds the documentation site of a canvas plugin and puts it on the plugin's GitHub Pages. Each plugin's
+# repository calls this from a small workflow of its own; docs/PLUGIN.md has it. A pull request only builds
+# the site, so one that no longer fits the README is found before it is merged.
+on:
+  workflow_call:
+    inputs:
+      builder:
+        description: The full commit of canvas-design-system to build with, the same as in the caller's `uses`
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+      - uses: actions/checkout@v4
+        with:
+          repository: ryantsullivan/canvas-design-system
+          ref: ${{ inputs.builder }}
+          path: design
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node design/plugin/site.mjs plugin --out site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  publish:
+    name: Publish the site
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    concurrency:
+      group: pages
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5
