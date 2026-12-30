@@ -317,6 +317,11 @@ fn a_link_from_many_to_many_is_a_line_like_others() {
     let one = json!({ "op": "set", "key": key.to_lowercase(), "line": key.replace("<->", "->") });
     assert!(sure.verified("new_shops").is_some());
     assert!(change(&sure, one).verified("new_shops").is_none());
+    // A metric that needs nothing of the other table has nothing to do with the link.
+    let verify = json!({ "op": "verify", "metric": "revenue", "by": "Dana", "on": "2026-12-30" });
+    let sure = change(&shop(), verify);
+    let added = change(&sure, json!({ "op": "add", "line": "link Sales[Shop] <-> Tags[Shop]" }));
+    assert!(sure.verified("revenue").is_some() && added.verified("revenue").is_some());
 
     let rename = json!({ "op": "rename", "what": "field", "name": "Tags[Shop]", "to": "Place" });
     assert!(change(&file, rename).text().contains("link Tags[Place] <-> Shops[Shop]"));
