@@ -52,6 +52,28 @@ no packages. The type `Canvas` in `plugin/canvas.mjs` says what the file can hol
 
 A canvas that moves over deletes its own copies, and keeps the tests of what is particular to it.
 
+## One marketplace for every canvas
+
+People install every canvas from one marketplace, [canvas-suite](https://github.com/ryantsullivan/canvas-suite). It holds
+a list that leads to the `release` branch of each plugin's repository. A new release needs no change there: people get
+it when the `version` in `plugin.json` goes up, which `assemble --build` sees to.
+
+A plugin joins with its first release:
+
+1. Its repository is public, and `publish` has made the `release` branch.
+2. A pull request in canvas-suite adds an entry to `.claude-plugin/marketplace.json` and the plugin to the README. The
+   entry has `"source": "url"` with the `https` address of the repository and `"ref": "release"`. With
+   `"source": "github"`, an update from inside a session needs an SSH key. The entry has no `version`.
+3. The checks there install every listed plugin on Linux and Windows. Merge when both pass.
+4. The install steps in the plugin's README are those of [README-TEMPLATE.md](README-TEMPLATE.md).
+
+**A new plugin has no `.claude-plugin/marketplace.json` of its own.** `assemble` and `check` work without one, and
+`check` then installs it from a list like that of canvas-suite.
+
+**A plugin that already has one keeps it.** Installed copies get their updates through it, so without it they stay
+at the version they have. `assemble` and `check` treat it as before. A person who moves to canvas-suite removes the
+old marketplace first, which uninstalls the old copy too. With both installed, both are on.
+
 ## An engine in a test
 
 `Engine` in `plugin/engine-client.mjs` starts an engine on a project folder, as Claude Code does. Engines share a hub
