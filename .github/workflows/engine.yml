@@ -77,11 +77,11 @@ jobs:
           done
       - name: Starts with no network
         run: sudo unshare --net -- sh -c 'ip link set lo up && target/x86_64-unknown-linux-musl/release/examples/notes-engine --self-check'
-      # Only a canvas that depends on canvas-calc, canvas-tsx, canvas-look, canvas-motion, canvas-sound or canvas-talk should carry them.
-      - name: The engine alone has no calculation, compiler or renderer in it
+      # Only a canvas that depends on canvas-calc, canvas-tsx, canvas-look, canvas-browser, canvas-motion, canvas-sound, canvas-talk or canvas-source should carry them.
+      - name: The engine alone has no calculation, metrics, data files, compiler or renderer in it
         run: |
           cargo tree --locked -p canvas-engine -e normal,build > tree.txt
-          ! grep -E 'ironcalc|canvas-calc|swc|canvas-tsx|boa|takumi|canvas-look|canvas-motion|canvas-sound|canvas-talk|symphonia' tree.txt
+          ! grep -E 'ironcalc|canvas-calc|canvas-metrics|canvas-model|swc|canvas-tsx|boa|takumi|canvas-look|canvas-browser|canvas-motion|canvas-sound|canvas-talk|canvas-chart|symphonia|canvas-values|canvas-data|canvas-source|canvas-tables|parquet' tree.txt
 
   windows:
     name: Engine on Windows
@@ -104,12 +104,12 @@ jobs:
             ~/.cargo/git
             engine/target
           key: engine-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock') }}
-      - run: cargo clippy --locked -p canvas-engine -p canvas-look -p canvas-motion --all-targets -- -D warnings
+      - run: cargo clippy --locked -p canvas-engine -p canvas-look -p canvas-browser -p canvas-motion --all-targets -- -D warnings
       # Without ffmpeg the tests that write a video only say so. The runner has Chrome.
       - name: ffmpeg
         shell: bash
         run: command -v ffmpeg || choco install ffmpeg --yes --no-progress
-      - run: cargo test --locked --no-fail-fast -p canvas-engine -p canvas-look -p canvas-motion
+      - run: cargo test --locked --no-fail-fast -p canvas-engine -p canvas-look -p canvas-browser -p canvas-motion
       - name: A binary starts and needs nothing but Windows
         shell: bash
         run: |
@@ -146,3 +146,32 @@ jobs:
       - run: node ../scripts/calc-parity.mjs
       - name: Timings, for the record
         run: target/x86_64-unknown-linux-musl/release/examples/bench
+
+  metrics:
+    name: Metrics, native against WebAssembly
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: metrics-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock') }}
+      - run: cargo build --locked --release -p canvas-metrics --example wire
+      - run: cargo build --locked --profile page -p canvas-metrics-wasm --target wasm32-unknown-unknown
+      - run: node ../scripts/metrics-parity.mjs
+      - name: Timings, for the record
+        run: node ../scripts/metrics-bench.mjs

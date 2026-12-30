@@ -20,14 +20,24 @@ TypeScript and CSS sources through `package.json` `exports`, so there is no buil
 - `engine/`: the shared Rust engine every canvas links (MCP server, page server, live documents,
   rendering, embeds, the per-project hub). Read `engine/ARCHITECTURE.md` before changing it.
   `engine/crates/canvas-calc` is spreadsheet calculation, linked only by canvases that depend on it;
-  `src/calc/` loads its WebAssembly build in a page. `engine/crates/canvas-tsx` compiles TSX and
+  `src/calc/` loads its WebAssembly build in a page. `engine/crates/canvas-metrics` works out metrics
+  (`docs/METRICS.md`), linked the same way, and `src/metrics/` loads it in a page.
+  `engine/crates/canvas-model` reads and writes the model file that all canvases share (`docs/MODEL.md`).
+  `engine/crates/canvas-tsx` compiles TSX and
   writes direct edits back into it, linked the same way. `engine/crates/canvas-look` draws a React
   artboard to a PNG with no browser. After changing its `js/`, run `pnpm look:runtime`.
+  `engine/crates/canvas-browser` opens a page in the machine's browser, unseen, for pictures of it.
   `engine/crates/canvas-motion` reads and writes the timelines of animated scenes and renders them
   (`docs/MOTION.md`). `src/motion/` plays them, in a page and in the renderer. After changing either
   one's JavaScript, run `pnpm look:runtime`.
   `engine/crates/canvas-sound` mixes the sound of a clip (`docs/SOUND.md`).
+  `engine/crates/canvas-chart-file` is how a chart is saved, for every canvas alike (`docs/CHARTS.md`).
+  `engine/crates/canvas-chart-callouts` finds the points of its callouts, their words and their places.
+  `engine/crates/canvas-chart` draws charts as SVG from those settings, and `src/charts/` loads it in a page.
+  See `docs/CHARTS.md`, "How it is drawn".
   `engine/crates/canvas-talk` has comment threads and the hook that wakes Claude for one.
+  `engine/crates/canvas-source` reads data files (CSV, JSON, Parquet, Excel), with `canvas-values` and `canvas-data`
+  below it, and `canvas-tables` makes them into tables for the metrics engine.
 - `plugin-icons/`: the icon of each canvas plugin, one matching set (see `README.md`).
 - `plugin/`: what the plugins share outside the page: the file that starts the engine on each system, the
   release and check scripts, and the helper with which tests start an engine. Plain JavaScript with types in
