@@ -84,8 +84,9 @@ from there. `site/site.json` in the plugin's repository adds a short line for ea
 and the part of each picture to show, wide and on a phone. A feature that is in only one of the two stops the build.
 With `--one-page` all pages are in one file, for showing a draft in private.
 
-`.github/workflows/site.yml` here builds the site and puts it on the plugin's GitHub Pages. A plugin's repository
-calls it from `.github/workflows/site.yml` of its own:
+`.github/workflows/site.yml` here builds the site for the plugin's GitHub Pages. A plugin's repository calls it from
+`.github/workflows/site.yml` of its own, and publishes what it built. Only that last job may write, and a pull request
+never runs it:
 
 ```yaml
 name: Documentation site
@@ -98,18 +99,33 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 jobs:
   site:
     uses: ryantsullivan/canvas-design-system/.github/workflows/site.yml@<full commit>
     with:
       builder: <the same full commit>
+  publish:
+    name: Publish the site
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    concurrency:
+      group: pages
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5
 ```
 
 The owner turns it on once per repository: Settings, Pages, and "GitHub Actions" as the source. The site is then at
-`https://<owner>.github.io/<plugin>/`. A pull request only builds it. The commit is
-written out, so nothing that changes here changes a site before its repository takes the new commit.
+`https://<owner>.github.io/<plugin>/`. The commit is written out, so nothing that changes here changes a site before
+its repository takes the new commit.
 
 ## The engine
 
