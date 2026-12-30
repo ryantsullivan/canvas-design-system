@@ -431,7 +431,7 @@ fn the_examples_in_the_documentation_can_be_read() {
     let text = include_str!("../../../../docs/METRICS.md");
     let model = text.split("```metrics\n").nth(1).unwrap().split("```").next().unwrap();
     let model = canvas_metrics::Model::read(model).unwrap();
-    assert_eq!((model.metrics.len(), model.checks.len(), model.calendar.seasons.len()), (11, 1, 1));
+    assert_eq!((model.metrics.len(), model.checks.len(), model.calendar.seasons.len()), (12, 1, 1));
     for row in
         text.split("## The words").nth(1).unwrap().split("`Calendar`").next().unwrap().lines()
     {

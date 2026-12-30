@@ -138,7 +138,12 @@ impl Writer<'_> {
                 };
                 self.value(&metric.is, around)?
             }
-            Expr::Aggregate { what, of, part, by: _, filter } => {
+            Expr::Aggregate { what, of, part, by, filter } => {
+                let ends = matches!(what, Aggregate::Last | Aggregate::First);
+                let own = |filter: &Expr| self.has_metric(filter);
+                if !ends && !by.is_empty() || filter.as_deref().is_some_and(own) {
+                    return no("the standard has no metric of what each of something has");
+                }
                 return self.aggregate(*what, of, *part, filter.as_deref(), around);
             }
             Expr::Two(Op::Add | Op::Sub, ..) | Expr::Minus(_) => return self.sum(x, around),
@@ -230,6 +235,12 @@ impl Writer<'_> {
             Expr::Two(Op::Mul | Op::Div, a, b) => self.can_be_blank(a) || self.can_be_blank(b),
             _ => true,
         }
+    }
+
+    /// Whether a condition is about a metric, and not about a row.
+    fn has_metric(&self, x: &Expr) -> bool {
+        crate::names::uses(x).iter().any(|name| self.metrics.contains_key(name))
+            || crate::names::adds_up(x)
     }
 
     fn kind(&self, x: &Expr) -> Option<Kind> {

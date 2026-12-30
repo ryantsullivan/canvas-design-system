@@ -31,6 +31,7 @@ growth = revenue / (revenue AT LAST YEAR) - 1 percent
 stock = LAST(Stock[Units] BY Stock[Shop])
 reached = COUNT(People) REACHING People[Reached]
 open_tickets = COUNT(Tickets) OPEN UNTIL Tickets[Closed]
+per_shop = AVERAGE(revenue BY Sales[Shop]) "Average revenue per shop" currency
 planned = revenue * (1 + price_rise)
 
 check revenue = 1082292 WHERE Calendar[Year] = 2026
@@ -122,6 +123,8 @@ names the texts that stand for nothing. The engine takes tables as they come. Wh
 | `+ - * /` `ROUND` `ABS` `IF` `IFBLANK`                                                           | As in a sheet                                                                          |
 | `HOUR` `SECONDS` `DAY`                                                                           | Take a time apart. See above                                                           |
 | `= <> < <= > >=` `AND` `OR` `NOT` `IN (…)` `BETWEEN … AND …` `IS BLANK` `CONTAINS` `STARTS WITH` | Conditions                                                                             |
+| `AVERAGE(revenue BY Orders[Customer])`                                                           | One number of what each customer has. See [Per customer](#per-customer)                |
+| `COUNTUNIQUE(Orders[Customer] WHERE orders > 1)`                                                 | How many customers have more than one order                                            |
 | `x WHERE condition`                                                                              | Only some rows. Also inside: `COUNT(Orders WHERE Orders[Amount] > 500)`                |
 | `x AT LAST YEAR` `AT 3 MONTHS AGO` `AT PREVIOUS PERIOD`                                          | The same, earlier                                                                      |
 | `x OVER LAST 28 DAYS` `OVER YEAR TO DATE` `OVER ALL TO DATE`                                     | A window that ends where the period ends                                               |
@@ -135,6 +138,42 @@ names the texts that stand for nothing. The engine takes tables as they come. Wh
 and `Season`. Dates are written as `2026-06-30`, months as `2026-06`.
 
 `WHERE` after a sum needs brackets, `(revenue - cost) WHERE …`, because without them it could mean only the last part.
+
+## Per customer
+
+A metric can be worked out for each customer, and those numbers taken together:
+
+```metrics
+orders = COUNT(Orders)
+revenue = SUM(Orders[Amount])
+per_customer = AVERAGE(revenue BY Orders[Customer])
+regulars = COUNTUNIQUE(Orders[Customer] WHERE orders > 1)
+per_regular = AVERAGE(revenue BY Orders[Customer] WHERE orders > 1)
+best_month = MAX(revenue BY Calendar[Month])
+```
+
+- After `BY` stands any field, a part of the calendar, or several of them: `AVERAGE(revenue BY Orders[Customer], Calendar[Month])`
+  is what a customer brings in a month in which they buy. `SUM` `AVERAGE` `MIN` `MAX` `MEDIAN` `STDEV` `COUNT` and
+  `PERCENTILE(revenue, 0.9 BY Orders[Customer])` take the numbers together. What stands before `BY` can be a whole
+  formula with a metric in it, also another one with `BY`.
+- **It is worked out anew for each row of the answer.** By month, the average is that of the customers of that month, with
+  what they brought in it.
+- **It is the number that a table of customers would give:** ask for the metric by customer and take its column together.
+  Somebody without rows is not in that table, and does not count as 0. Rows without a customer belong to nobody and are
+  left out.
+- **After `WHERE`, a condition on a field picks rows, and one on a metric picks customers.** The rows come first:
+  `AVERAGE(revenue BY Orders[Customer] WHERE Orders[Channel] = "Web" AND orders > 1)` is about those with more than one order
+  on the web.
+- **Who never ordered** is found in the table of the customers: `COUNTUNIQUE(Customers[Name] WHERE orders = 0)`.
+- **A filter goes the same way.** `"where": ["orders > 1 BY Orders[Customer]"]` keeps the rows of those customers, for the
+  whole question. They are found once, among what the other filters let through, and not anew for each group. Several such
+  filters do not see each other.
+- With a part of the calendar after `BY`, `AT`, `OVER` and `UP TO` stand inside the brackets,
+  as in `MAX(revenue AT LAST YEAR BY Calendar[Month])`, because outside they could mean two things. Only whole years may stand
+  outside. `REACHING` does not go with `BY`.
+- `LAST(Stock[Units] BY Stock[Shop])` is older and something else: a last day for each shop, and then the sum.
+- `behind` gives the rows of those who count. Where it depends on more than one field who does, it says that the rows
+  cannot be listed.
 
 ## The rules
 
@@ -250,19 +289,23 @@ A histogram asks for `"by": [{ "field": "Orders[Value]", "ranges": 50 }]`, with 
 - Fields that are worked out: 8,400 random formulas over blanks, dates and conditions gave the same as a SQL database for each row.
 - `tests/ranges.rs`: each range of a histogram, picked as a filter, leaves as many rows as it counted. 4,798
   random questions with ranges and filters gave the same as a plain program with exact decimals.
+- Metrics per customer: 12,300 random questions and 7,100 filters gave the same as asking for one row for each of them
+  and taking those together in a plain program. `tests/each.rs` has cases worked out by hand.
 - `tests/calendar.json`: weeks, months, quarters, years and blanks as plain values, for pivots to keep to as well.
 - `scripts/metrics-parity.mjs` puts them all to the WebAssembly build too, and the answers must be the same text.
 
-Measured in Node on a four-core cloud machine with `scripts/metrics-bench.mjs`, a million rows of five columns:
+Measured in Node on a four-core cloud machine with `scripts/metrics-bench.mjs`, a million rows of six columns:
 
 |                                         |                             |
 | --------------------------------------- | --------------------------- |
-| The module                              | 0.92 MB, 0.33 MB compressed |
+| The module                              | 0.98 MB, 0.36 MB compressed |
 | A million rows go in                    | 70 ms                       |
 | Revenue by month after a filter changed | 20 to 35 ms                 |
 | A field with bands is worked out        | 280 ms                      |
 | Medians by shop                         | 30 ms                       |
 | Amounts in ranges the engine picks      | 45 ms                       |
+| An average of 50,000 customers          | 55 ms                       |
+| The same for each of 36 months          | 1.2 s                       |
 | Twelve widgets after one filter changed | 250 ms                      |
 
 Fields are worked out again whenever the model or a table changes, and not for a question.

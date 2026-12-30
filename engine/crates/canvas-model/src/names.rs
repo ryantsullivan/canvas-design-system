@@ -44,7 +44,9 @@ pub(crate) fn within(x: &mut Expr, found: &mut dyn FnMut(Named)) {
         Expr::Aggregate { what, of, part: _, by, filter } => {
             match (&what, &mut **of) {
                 // `COUNT(Orders)` counts the rows of a table.
-                (Aggregate::Count, Expr::Name(table)) => found(Named::Table(table)),
+                (Aggregate::Count, Expr::Name(table)) if by.is_empty() => {
+                    found(Named::Table(table))
+                }
                 (_, of) => within(of, found),
             }
             by.iter_mut().for_each(|field| found(Named::Field(field)));
@@ -59,7 +61,7 @@ pub(crate) fn within(x: &mut Expr, found: &mut dyn FnMut(Named)) {
             within(x, found);
             found(Named::Table(table));
         }
-        Expr::Reaching(x, field) | Expr::OpenUntil(x, field) => {
+        Expr::Reaching(x, field) | Expr::OpenUntil(x, field) | Expr::By(x, field) => {
             within(x, found);
             found(Named::Field(field));
         }
@@ -88,6 +90,18 @@ pub(crate) fn within(x: &mut Expr, found: &mut dyn FnMut(Named)) {
                 }
             }
         }
+    }
+}
+
+/// Whether an aggregate stands in it.
+pub(crate) fn adds_up(x: &Expr) -> bool {
+    match x {
+        Expr::Aggregate { .. } => true,
+        Expr::Minus(x) | Expr::Not(x) | Expr::IsBlank(x) | Expr::In(x, _) => adds_up(x),
+        Expr::Two(_, a, b) => adds_up(a) || adds_up(b),
+        Expr::Between(x, a, b) => adds_up(x) || adds_up(a) || adds_up(b),
+        Expr::Call(_, args) => args.iter().any(adds_up),
+        _ => false,
     }
 }
 

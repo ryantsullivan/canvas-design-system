@@ -21,6 +21,7 @@ const fill = (array, value) => {
 };
 const shops = Array.from({ length: 40 }, (_, i) => `Shop ${i}`);
 const items = Array.from({ length: 500 }, (_, i) => `Item ${i}`);
+const customers = Array.from({ length: 50_000 }, (_, i) => `Customer ${i}`);
 const sales = {
   name: 'Sales',
   rows,
@@ -37,6 +38,12 @@ const sales = {
       kind: 'text',
       values: fill(new Uint32Array(rows), () => random(500)),
       words: items,
+    },
+    {
+      name: 'Customer',
+      kind: 'text',
+      values: fill(new Uint32Array(rows), () => random(50_000)),
+      words: customers,
     },
     {
       name: 'Revenue',
@@ -71,7 +78,10 @@ items = COUNTUNIQUE(Sales[Item])
 part = revenue SHARE OF ALL Shops
 before = revenue AT LAST YEAR
 rolling = revenue OVER LAST 28 DAYS
-middle = MEDIAN(Sales[Revenue])`);
+middle = MEDIAN(Sales[Revenue])
+sold = COUNT(Sales)
+each = AVERAGE(revenue BY Sales[Customer])
+again = COUNTUNIQUE(Sales[Customer] WHERE sold > 20)`);
 
 const month = 'Calendar[Month]';
 const shop = 'Shops[Shop]';
@@ -120,6 +130,17 @@ for (const [name, question] of [
     },
   ],
   ['by shop, medians', { metrics: ['middle'], by: [shop] }],
+  ['an average of 50,000 customers', { metrics: ['each'] }],
+  ['by month, an average of customers', { metrics: ['each'], by: [month] }],
+  ['by month, customers with more than 20', { metrics: ['again'], by: [month] }],
+  [
+    'by shop, only customers with more than 20',
+    { metrics: ['revenue'], by: [shop], where: ['sold > 20 BY Sales[Customer]'] },
+  ],
+  [
+    'by shop, the best month',
+    { metrics: [{ name: 'x', is: 'MAX(revenue BY Calendar[Month])' }], by: [shop] },
+  ],
   [
     'five of 500 items and the rest',
     {

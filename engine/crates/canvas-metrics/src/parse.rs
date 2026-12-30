@@ -288,6 +288,9 @@ impl Tokens {
         let (first, start) = (self.next, self.place());
         let x = self.or()?;
         let whole = self.brackets == (first, self.next);
+        if self.word("BY") {
+            return Ok(Expr::By(Box::new(x), self.field()?));
+        }
         if !self.word("WHERE") {
             return Ok(x);
         }
@@ -599,13 +602,17 @@ impl Tokens {
             };
         }
         let mut by = Vec::new();
-        if matches!(what, Aggregate::Last | Aggregate::First) && self.word("BY") {
+        if self.word("BY") {
             by.push(self.field()?);
             while self.sign(",") {
                 by.push(self.field()?);
             }
         }
         let filter = if self.word("WHERE") { Some(Box::new(self.or()?)) } else { None };
+        if filter.is_some() && by.is_empty() && Self::is_word(self.peek(), "BY") {
+            let message = "BY stands before WHERE, as in AVERAGE(revenue BY Orders[Customer] WHERE orders > 1).";
+            return Err(at(message, self.place()));
+        }
         self.need_sign(")")?;
         Ok(Expr::Aggregate { what, of, part, by, filter })
     }
@@ -694,6 +701,9 @@ mod tests {
             "revenue OF ALL (Shops, 'Our things'[Kind of [thing]]])",
             "LAST(Stock[Units] BY Stock[Shop] WHERE Stock[Units] > 0)",
             "PERCENTILE(Orders[Amount], 0.9)",
+            "PERCENTILE(revenue, 0.9 BY Orders[Customer] WHERE orders > 1)",
+            "AVERAGE(revenue / orders BY Orders[Customer], Orders[Shop]) AT LAST YEAR",
+            "orders > 1 AND NOT revenue IS BLANK BY 'Our orders'[Customer]",
             "revenue WHERE Shops[Region] = \"North\" AND NOT (Shops[Shop] = \"A\" OR Shops[Shop] IS BLANK)",
             "(revenue - target) / target",
             "a - (b - c) * -d",
