@@ -3,7 +3,7 @@ name: Engine
 # The shared Rust engine in engine/. Builds the static Linux binary, runs the tests and clippy, and
 # proves a binary starts and answers with networking switched off. On Windows it runs the tests that
 # meet the system: processes, files, pages and kits.
-# Only for changes that reach it, since these jobs take long and the one on Windows costs twice as much.
+# Only for changes that reach it, since these jobs take long. It can also be started by hand.
 on:
   pull_request:
     paths: &engine
@@ -17,6 +17,7 @@ on:
   push:
     branches: [main]
     paths: *engine
+  workflow_dispatch:
 
 concurrency:
   group: engine-${{ github.ref }}

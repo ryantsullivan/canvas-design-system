@@ -9,7 +9,7 @@ import {
 import { ContextMenu as RContextMenu } from 'radix-ui';
 import type { Command } from '../commands';
 import { CommandItems, type MenuEntry } from './CommandItems';
-import { byKeys, cameFromBeforePress, giveBack } from './focus';
+import { byKeys, cameFromBeforePress, giveBack, leaveGoneOn } from './focus';
 import { notOutside, useOutsideOnlyCloses } from './press';
 
 /** For a field inside something with a menu: it keeps the browser's own, from a long press too. */
@@ -241,9 +241,7 @@ export function ContextMenu({
             e.preventDefault();
             // It is open again, and has the keys.
             if (now.open) return;
-            // So has another menu, which would close as it loses them.
-            const taken = document.activeElement?.closest('[role="menu"]');
-            if (!taken && (now.chosen || !now.outside)) {
+            if (!leaveGoneOn(e) && (now.chosen || !now.outside)) {
               if (onClosed) onClosed();
               else giveBack(now.from);
             }
