@@ -17,6 +17,7 @@ import {
   FAMILY,
   SITES,
   common,
+  design,
   emblem,
   licence,
   must,
@@ -68,7 +69,7 @@ export function suite(repo, folder) {
     const intro = must(readme.find((s) => s.title === name)?.body, `introduction of ${name}`);
     const says = must(/^[^]*?\.(?=\s)/.exec(intro.trim())?.[0], `first sentence of ${name}`);
     const { ground, ink } = emblem(name);
-    copies[`icons/${name}.svg`] = copies['icon.svg']?.replace('canvas-suite', name) ?? '';
+    copies[`icons/${name}.svg`] = join(design, `plugin-icons/${name}.svg`);
     copies[`pictures/${name}.png`] = join(from, `assets/readme/${own.hero}.png`);
     const picture = shot(
       from,

@@ -21,7 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { code, escape, inline, markdown } from './site-markdown.mjs';
 
 const here = import.meta.dirname;
-const design = resolve(here, '..');
+export const design = resolve(here, '..');
 
 /**
  * @typedef {[number, number, number, number]} Crop left, top, width and height, in percent of the picture
