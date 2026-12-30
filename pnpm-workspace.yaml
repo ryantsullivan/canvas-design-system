@@ -1,0 +1,6 @@
+onlyBuiltDependencies:
+  - esbuild
+# Keep transitive versions in step with the plugins' lockfiles.
+overrides:
+  magic-string: 1.5.1
+  minimatch: 11.0.19

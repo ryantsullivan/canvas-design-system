@@ -1,0 +1,148 @@
+name: Engine
+
+# The shared Rust engine in engine/. Builds the static Linux binary, runs the tests and clippy, and
+# proves a binary starts and answers with networking switched off. On Windows it runs the tests that
+# meet the system: processes, files, pages and kits.
+# Only for changes that reach it, since these jobs take long and the one on Windows costs twice as much.
+on:
+  pull_request:
+    paths: &engine
+      - 'engine/**'
+      - 'src/calc/**'
+      - 'src/motion/**'
+      - 'tokens/**'
+      - 'test/fixtures/**'
+      - 'scripts/calc-parity.mjs'
+      - '.github/workflows/engine.yml'
+  push:
+    branches: [main]
+    paths: *engine
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
+# What is built fills the disk of a runner, and then the cache cannot be saved. Nothing here is built twice, and
+# a failed test only needs the names of files and lines.
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  engine:
+    name: Engine build, tests and offline start
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup target add x86_64-unknown-linux-musl
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: engine-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # The runner has Chrome. Without ffmpeg the tests that write a video only say so.
+      - name: ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg)
+      - run: cargo test --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Finds kits where Claude Code installs them
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.354
+          cargo build --locked --example find-kits
+          scripts/check-kit-install.sh target/debug/examples/find-kits
+      - name: Static binary
+        run: |
+          cargo build --locked --release --target x86_64-unknown-linux-musl --example notes-engine
+          file target/x86_64-unknown-linux-musl/release/examples/notes-engine | tee /dev/stderr | grep -q 'static'
+      # Each on its own, to see that nothing in it needs a C library.
+      - name: Static renderers
+        run: |
+          cargo build --locked --release --target x86_64-unknown-linux-musl -p canvas-look -p canvas-motion
+          for name in canvas-look canvas-motion; do
+            file target/x86_64-unknown-linux-musl/release/$name | tee /dev/stderr | grep -q 'static'
+            ls -l target/x86_64-unknown-linux-musl/release/$name
+          done
+      - name: Starts with no network
+        run: sudo unshare --net -- sh -c 'ip link set lo up && target/x86_64-unknown-linux-musl/release/examples/notes-engine --self-check'
+      # Only a canvas that depends on canvas-calc, canvas-tsx, canvas-look, canvas-motion, canvas-sound or canvas-talk should carry them.
+      - name: The engine alone has no calculation, compiler or renderer in it
+        run: |
+          cargo tree --locked -p canvas-engine -e normal,build > tree.txt
+          ! grep -E 'ironcalc|canvas-calc|swc|canvas-tsx|boa|takumi|canvas-look|canvas-motion|canvas-sound|canvas-talk|symphonia' tree.txt
+
+  windows:
+    name: Engine on Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: engine
+    env:
+      # The C runtime goes into the program, so that it runs on a machine with nothing installed.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: engine-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock') }}
+      - run: cargo clippy --locked -p canvas-engine -p canvas-look -p canvas-motion --all-targets -- -D warnings
+      # Without ffmpeg the tests that write a video only say so. The runner has Chrome.
+      - name: ffmpeg
+        shell: bash
+        run: command -v ffmpeg || choco install ffmpeg --yes --no-progress
+      - run: cargo test --locked --no-fail-fast -p canvas-engine -p canvas-look -p canvas-motion
+      - name: A binary starts and needs nothing but Windows
+        shell: bash
+        run: |
+          cargo build --locked --release --example notes-engine
+          target/release/examples/notes-engine.exe --self-check
+          ! grep -aiE 'vcruntime[0-9]+\.dll|api-ms-win-crt' target/release/examples/notes-engine.exe
+
+  calculation:
+    name: Calculation, native against WebAssembly
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-unknown-linux-musl wasm32-wasip1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: calculation-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock') }}
+      - run: cargo build --locked --release -p canvas-calc --examples --target x86_64-unknown-linux-musl
+      - run: cargo build --locked --release -p canvas-calc-wasm --target wasm32-wasip1
+      - run: ls -l target/wasm32-wasip1/release/canvas_calc_wasm.wasm
+      - run: node ../scripts/calc-parity.mjs
+      - name: Timings, for the record
+        run: target/x86_64-unknown-linux-musl/release/examples/bench
