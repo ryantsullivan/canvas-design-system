@@ -52,6 +52,9 @@ const PAGES = [
 const SPARKLE =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>';
 
+/** Where the sites are. Each canvas has a folder of its own name there. */
+const SITES = 'https://ryantsullivan.github.io';
+
 /** The canvases, in the order of the family. @type {[string, string][]} */
 const FAMILY = [
   ['doc', 'Documents'],
@@ -262,7 +265,7 @@ ${site.highlights
 <ul class="family">${FAMILY.filter(([id]) => `${id}-canvas` !== name)
       .map(([id, says]) => {
         copies[`icons/${id}-canvas.svg`] = join(design, `plugin-icons/${id}-canvas.svg`);
-        return `<li><img src="icons/${id}-canvas.svg" alt="" width="56" height="56"><div><strong>${id}-canvas</strong><span>${says}</span></div></li>`;
+        return `<li><a href="${SITES}/${id}-canvas/"><img src="icons/${id}-canvas.svg" alt="" width="56" height="56"><span><strong>${id}-canvas</strong><small>${says}</small></span></a></li>`;
       })
       .join('')}</ul></section>
 </div>`,
