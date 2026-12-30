@@ -249,6 +249,21 @@ fn stages_and_open_items_go_by_their_names() {
 }
 
 #[test]
+fn metrics_for_each_of_something_go_by_their_names() {
+    let own = "per_shop = AVERAGE(revenue BY Sales[Shop] WHERE target > 5)\nregular = COUNTUNIQUE(Sales[Shop] WHERE revenue > 1)\n";
+    let file = ModelFile::read(&format!("{}\n{own}", shop().text()));
+    let rename = |what: &str, name: &str, to: &str| json!({ "op": "rename", "what": what, "name": name, "to": to });
+    let file = change(&file, rename("field", "Sales[Shop]", "Place"));
+    let file = change(&file, rename("metric", "revenue", "income"));
+    for line in [
+        "per_shop = AVERAGE(income BY Sales[Place] WHERE target > 5)",
+        "regular = COUNTUNIQUE(Sales[Place] WHERE income > 1)",
+    ] {
+        assert!(file.text().contains(line), "{}", file.text());
+    }
+}
+
+#[test]
 fn fields_that_are_worked_out_go_by_their_names() {
     let rename =
         |name: &str, to: &str| json!({ "op": "rename", "what": "field", "name": name, "to": to });

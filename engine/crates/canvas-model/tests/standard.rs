@@ -167,6 +167,14 @@ fn sql_knows_no_order_of_stages() {
 }
 
 #[test]
+fn what_each_of_something_has_stays_here() {
+    let text = "table T from db.t\nn = COUNT(T)\neach = AVERAGE(n BY T[k])\nmany = COUNTUNIQUE(T[k] WHERE n > 1)\nown = COUNTUNIQUE(T[k] WHERE COUNT(T) > 1)\nall_of = COUNTUNIQUE(T[k] WHERE T[v] > 1)\n";
+    let done = read(text).export("t", &[]).unwrap();
+    let about: Vec<&str> = done.notes.iter().filter_map(|note| note.about.as_deref()).collect();
+    assert_eq!(about, ["each", "many", "own"]);
+}
+
+#[test]
 fn what_the_model_works_out_stays_here() {
     let text = "table T from db.t\nlink T[k], Calendar[Weekday] -> R[k], R[d]\nT[days] = T[end] - T[start]\nlong = AVERAGE(T[days])\nhours = SUM(HOUR(T[at]))\nall = SUM(T[n])\n".replace("all =", "whole =");
     let done = read(&text).export("t", &[]).unwrap();

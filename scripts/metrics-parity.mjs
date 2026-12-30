@@ -111,6 +111,64 @@ for (const set of [fixture('twelve.json'), ...fixture('random.json')]) {
     requests.push(['behind', { metric: 'orders', where, limit: 20 }]);
   }
 }
+// A metric for each of something, taken together, and filters by one.
+{
+  const count = 300;
+  const values = (of) => Array.from({ length: count }, (_, i) => of(i));
+  requests.push([
+    'model',
+    `table Orders date:Placed
+link Orders[Customer] -> Customers[Name]
+orders = COUNT(Orders)
+revenue = SUM(Orders[Value])
+each = AVERAGE(revenue BY Orders[Customer])
+spread = STDEV(revenue / 3 BY Orders[Customer], Calendar[Month] WHERE orders > 1)
+again = COUNTUNIQUE(Orders[Customer] WHERE orders > 4)
+never = COUNTUNIQUE(Customers[Name] WHERE orders = 0)
+best = MAX(revenue BY Calendar[Month])`,
+  ]);
+  requests.push([
+    'table',
+    {
+      name: 'Orders',
+      columns: [
+        {
+          name: 'Placed',
+          kind: 'date',
+          values: values((i) => `202${4 + (i % 2)}-0${1 + ((i * 7) % 9)}-1${i % 10}`),
+        },
+        {
+          name: 'Customer',
+          kind: 'text',
+          values: values((i) => (i % 17 ? `C${(i * i) % 61}` : null)),
+        },
+        { name: 'Value', kind: 'number', values: values((i) => ((i * 37) % 101) / 4) },
+      ],
+    },
+  ]);
+  requests.push([
+    'table',
+    {
+      name: 'Customers',
+      columns: [
+        { name: 'Name', kind: 'text', values: Array.from({ length: 50 }, (_, i) => `C${i}`) },
+        {
+          name: 'Kind',
+          kind: 'text',
+          values: Array.from({ length: 50 }, (_, i) => ['Home', 'Trade', null][i % 3]),
+        },
+      ],
+    },
+  ]);
+  const metrics = ['each', 'spread', 'again', 'best'];
+  for (const by of [[], ['Customers[Kind]'], ['Calendar[Quarter]'], ['Orders[Customer]']]) {
+    for (const where of [[], ['orders > 5 BY Orders[Customer]', 'Calendar[Year] = 2025']]) {
+      requests.push(['ask', { metrics, by, where, total: true }]);
+    }
+  }
+  requests.push(['ask', { metrics: ['never'], by: ['Customers[Kind]'] }]);
+  requests.push(['behind', { metric: 'again', limit: 20 }], ['describe', 'each']);
+}
 // Problems, and formulas as deep as they may be, and deeper: the stack is smaller in a page.
 for (const is of ['SUM(Sales[Nothing])', 'revenue +', '1 / 0']) {
   requests.push(['ask', { metrics: [{ name: 'm', is }] }]);

@@ -188,16 +188,16 @@ into the flow names what to check, and does not claim that the flow has not run.
 `ModelFile::export` writes one. Both return notes for the person, on whatever did not come along.
 `cargo run -p canvas-model --example standard -- import shop.yaml` shows what comes out.
 
-|                                                                       | In the standard                                                               |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Tables, links                                                         | Datasets and relationships. The text of a query becomes the source            |
-| Metrics of sums, counts, conditions                                   | SQL that gives the same number, blanks included                               |
-| `AT` `OVER` `UP TO` `SHARE OF` `LAST` `REACHING` `OPEN UNTIL`         | No words for it, and other tools pass over them. They are in the file in ours |
-| A filter by a field of a linked table                                 | The same                                                                      |
-| Calendar, stages, currency, levels, events, checks, inputs, scenarios | The same                                                                      |
-| Fields that are worked out, clock times, what a column holds          | The same. A metric or link that needs such a field is passed over too         |
-| Formats                                                               | The same. `good:up` is `desired_direction`                                    |
-| Comments, marks and suggestions                                       | Stay here                                                                     |
+|                                                                                 | In the standard                                                               |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Tables, links                                                                   | Datasets and relationships. The text of a query becomes the source            |
+| Metrics of sums, counts, conditions                                             | SQL that gives the same number, blanks included                               |
+| `AT` `OVER` `UP TO` `SHARE OF` `LAST` `REACHING` `OPEN UNTIL` `AVERAGE(… BY …)` | No words for it, and other tools pass over them. They are in the file in ours |
+| A filter by a field of a linked table                                           | The same                                                                      |
+| Calendar, stages, currency, levels, events, checks, inputs, scenarios           | The same                                                                      |
+| Fields that are worked out, clock times, what a column holds                    | The same. A metric or link that needs such a field is passed over too         |
+| Formats                                                                         | The same. `good:up` is `desired_direction`                                    |
+| Comments, marks and suggestions                                                 | Stay here                                                                     |
 
 - **A canvas that reads such a file gets the whole model back.** A metric that another tool changed on the way is read
   from the standard's words, and so is each one that is made of it.

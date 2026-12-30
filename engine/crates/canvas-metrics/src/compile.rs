@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use crate::calendar::{Day, Unit, parse_day};
+use crate::each::Each;
 use crate::error::{Code, Problem, Result, fail};
 use crate::json::numbers;
 use crate::number::Number;
@@ -311,6 +312,8 @@ pub(crate) enum Cell {
     Both(Op, Box<Cell>, Box<Cell>),
     In(Box<Cell>, Vec<Value>),
     Call(Function, Vec<Cell>),
+    /// One number of what something is for each customer.
+    Each(Box<Each>),
 }
 
 impl Cell {
@@ -318,6 +321,7 @@ impl Cell {
         match self {
             Cell::Is(_) => Blank::Never,
             Cell::Leaf(i) => Blank::of(leaves[*i].what),
+            Cell::Each(each) => Blank::of(each.what),
             Cell::Minus(x) => x.when_blank(leaves),
             Cell::Two(op, a, b) | Cell::Both(op, a, b) => {
                 Blank::two(*op, a.when_blank(leaves), b.when_blank(leaves))
@@ -330,16 +334,35 @@ impl Cell {
         }
     }
 
-    pub fn value(&self, leaf: &dyn Fn(usize) -> Value) -> Value {
+    pub fn value(&self, leaf: &dyn Fn(usize) -> Value, each: &dyn Fn(&Each) -> Value) -> Value {
+        let own = |x: &Cell| x.value(leaf, each);
         match self {
             Cell::Is(value) => value.clone(),
             Cell::Leaf(i) => leaf(*i),
-            Cell::Minus(x) => ops::minus(x.value(leaf)),
-            Cell::Not(x) => ops::not(x.value(leaf)),
-            Cell::Two(op, a, b) => ops::two(*op, &a.value(leaf), &b.value(leaf)),
-            Cell::Both(op, a, b) => ops::both(*op, &a.value(leaf), &b.value(leaf)),
-            Cell::In(x, items) => is_in(&x.value(leaf), items),
-            Cell::Call(function, args) => ops::call(*function, args.len(), |i| args[i].value(leaf)),
+            Cell::Each(all) => each(all),
+            Cell::Minus(x) => ops::minus(own(x)),
+            Cell::Not(x) => ops::not(own(x)),
+            Cell::Two(op, a, b) => ops::two(*op, &own(a), &own(b)),
+            Cell::Both(op, a, b) => ops::both(*op, &own(a), &own(b)),
+            Cell::In(x, items) => is_in(&own(x), items),
+            Cell::Call(function, args) => ops::call(*function, args.len(), |i| own(&args[i])),
+        }
+    }
+
+    /// All that are worked out for each of something, also inside each other.
+    pub fn eaches(&self, each: &mut dyn FnMut(&Each)) {
+        match self {
+            Cell::Is(_) | Cell::Leaf(_) => {}
+            Cell::Each(all) => {
+                each(all);
+                all.cells().for_each(|x| x.eaches(each));
+            }
+            Cell::Minus(x) | Cell::Not(x) | Cell::In(x, _) => x.eaches(each),
+            Cell::Two(_, a, b) | Cell::Both(_, a, b) => {
+                a.eaches(each);
+                b.eaches(each);
+            }
+            Cell::Call(_, args) => args.iter().for_each(|x| x.eaches(each)),
         }
     }
 
@@ -353,6 +376,11 @@ impl Cell {
                 b.move_leaves(to);
             }
             Cell::Call(_, args) => args.iter_mut().for_each(|x| x.move_leaves(to)),
+            Cell::Each(each) => {
+                let cells = each.of.iter_mut().chain(&mut each.only);
+                cells.for_each(|x| x.move_leaves(to));
+                each.there.iter_mut().for_each(|i| *i = to[*i]);
+            }
         }
     }
 }
@@ -379,8 +407,12 @@ pub(crate) struct Around {
 
 pub(crate) struct Compiler<'a> {
     pub schema: &'a Schema,
-    /// The question's groups, under their one names.
-    pub groups: &'a [Field],
+    /// The question's groups, under their one names. After them the fields that something is worked out for each of.
+    pub groups: Vec<Field>,
+    /// How many of those are the question's.
+    pub shown: usize,
+    /// How many times something is worked out for each of a field.
+    pub eaches: usize,
     /// The tables that the metrics take from. Not known yet while they are being looked for.
     tables: Option<&'a [usize]>,
     pub leaves: Vec<Leaf>,
@@ -423,7 +455,9 @@ impl<'a> Compiler<'a> {
     pub fn new(schema: &'a Schema, groups: &'a [Field], tables: &'a [usize]) -> Self {
         Compiler {
             schema,
-            groups,
+            groups: groups.to_vec(),
+            shown: groups.len(),
+            eaches: 0,
             tables: Some(tables),
             leaves: Vec::new(),
             inside: Vec::new(),
@@ -526,7 +560,15 @@ impl<'a> Compiler<'a> {
                 );
                 Err(Problem::new(Code::WrongType, message).field(field))
             }
-            Expr::Aggregate { .. } => self.leaf(x, around),
+            Expr::Aggregate { what, of, by, filter, .. } => {
+                let ends = matches!(what, Aggregate::Last | Aggregate::First);
+                let by_metric = filter.as_ref().is_some_and(|filter| self.has_metric(filter));
+                let counts = *what == Aggregate::CountUnique && matches!(**of, Expr::Field(_));
+                if !ends && (!by.is_empty() || by_metric && counts) {
+                    return self.each(x, around);
+                }
+                self.leaf(x, around)
+            }
             Expr::Minus(x) => {
                 let (x, sort) = self.cell(x, around)?;
                 need(sort, Sort::Number, "“-”")?;
@@ -630,7 +672,186 @@ impl<'a> Compiler<'a> {
                 let (whole, _) = self.cell(x, &wide)?;
                 Ok((Cell::Two(Op::Div, Box::new(part), Box::new(whole)), Some(Sort::Number)))
             }
+            Expr::By(_, field) => only_a_filter(field),
         }
+    }
+
+    /// Whether something is worked out from many rows, and has no value for one.
+    fn has_metric(&self, x: &Expr) -> bool {
+        let own = |x: &Expr| self.has_metric(x);
+        match x {
+            Expr::Name(name) => self.schema.metric(name).is_some(),
+            Expr::Number(_)
+            | Expr::Text(_)
+            | Expr::Bool(_)
+            | Expr::Date(_)
+            | Expr::Month(_)
+            | Expr::Field(_) => false,
+            Expr::Minus(x) | Expr::Not(x) | Expr::IsBlank(x) | Expr::In(x, _) => own(x),
+            Expr::Two(_, a, b) | Expr::Contains(a, b) | Expr::StartsWith(a, b) => own(a) || own(b),
+            Expr::Between(x, a, b) => own(x) || own(a) || own(b),
+            Expr::Call(_, args) => args.iter().any(own),
+            _ => true,
+        }
+    }
+
+    /// The place of a field among the groups, for something that is worked out for each of its values.
+    fn join(&mut self, field: Field, around: &mut Around) -> usize {
+        let free =
+            |i: &usize| self.groups[*i] == field && !around.keep.get(*i).is_some_and(|keep| *keep);
+        let own = (self.shown..self.groups.len()).find(free);
+        let at = own.unwrap_or_else(|| {
+            self.groups.push(field);
+            self.groups.len() - 1
+        });
+        if around.keep.len() <= at {
+            around.keep.resize(at + 1, false);
+        }
+        around.keep[at] = true;
+        at
+    }
+
+    /// The count of a table's rows, or of a field in them.
+    fn rows(&mut self, of: &Expr, around: &Around) -> Result<usize> {
+        let (of, by) = (Box::new(of.clone()), Vec::new());
+        let rows = Expr::Aggregate { what: Aggregate::Count, of, part: None, by, filter: None };
+        match self.leaf(&rows, around)? {
+            (Cell::Leaf(i), _) => Ok(i),
+            _ => fail(Code::Syntax, "This is no aggregate."),
+        }
+    }
+
+    /// `AVERAGE(revenue BY Orders[Customer] WHERE orders > 1)`
+    fn each(&mut self, x: &Expr, around: &Around) -> Sorted<Cell> {
+        let Expr::Aggregate { what, of, part, by, filter } = x else {
+            return fail(Code::Syntax, "This is no aggregate.");
+        };
+        let word = what.word();
+        if around.reaching.is_some() {
+            return fail(
+                Code::Unsupported,
+                "REACHING does not go with a metric for each of something.",
+            );
+        }
+        let of_field = if let Expr::Field(field) = &**of { Some(field) } else { None };
+        let counted = *what == Aggregate::CountUnique;
+        if counted && (of_field.is_none() || !by.is_empty()) {
+            let message = "COUNTUNIQUE takes the field itself, as in COUNTUNIQUE(Orders[Customer] WHERE orders > 1).";
+            return fail(Code::Unsupported, message);
+        }
+        if let (Some(field), false) = (of_field, counted) {
+            self.schema.field(field)?;
+            let message = format!(
+                "{word} with BY takes a metric. Say how to take the rows together first, as in {word}(SUM({field}) BY {}).",
+                by[0]
+            );
+            return Err(Problem::new(Code::WrongType, message).field(field));
+        }
+        let mut inner = around.clone();
+        let mut fields = Vec::new();
+        for name in
+            if counted { of_field.map(std::slice::from_ref).unwrap_or_default() } else { by }
+        {
+            // As a group of a question: a key stays what it is, with those that the other table does not have.
+            let field = self.schema.field(name)?;
+            let date = Field::Calendar(Part::Date);
+            fields.push(if self.canonical(field) == date { date } else { field });
+        }
+        let year = |step: &Step| matches!(step, Step::Back(Earlier::Ago { unit: Unit::Year, .. }));
+        if fields.iter().any(spans) && !around.steps.iter().all(year) {
+            return fail(
+                Code::Unsupported,
+                format!(
+                    "This takes one number for each period and then moves them all. Put AT, OVER or UP TO inside the brackets, as in {word}(revenue AT PREVIOUS PERIOD BY Calendar[Month])."
+                ),
+            );
+        }
+        let scope = inner.keep.clone();
+        let mut places = Vec::new();
+        for field in &fields {
+            let at = self.join(*field, &mut inner);
+            if !places.contains(&at) {
+                places.push(at);
+            }
+        }
+        // First the rows, then who of them counts.
+        let mut only = Vec::new();
+        let mut parts: Vec<&Expr> = filter.iter().map(|filter| &**filter).collect();
+        while let Some(part) = parts.pop() {
+            match part {
+                Expr::Two(Op::And, a, b) => parts.extend([&**b, &**a]),
+                part if self.has_metric(part) => only.push(part),
+                part => {
+                    for condition in self.conditions(part)? {
+                        inner.add(condition);
+                    }
+                }
+            }
+        }
+        let mut there = Vec::new();
+        if counted {
+            there.push(self.rows(of, &inner)?);
+        }
+        let (cell, sort) = if counted {
+            (None, Some(Sort::Number))
+        } else {
+            let (cell, sort) = self.cell(of, &inner)?;
+            match (what, sort) {
+                (Aggregate::Count, Some(Sort::Bool)) => {
+                    let message = format!(
+                        "To count only some, say which after WHERE, as in COUNT(orders BY {} WHERE orders > 1).",
+                        by[0]
+                    );
+                    return fail(Code::WrongType, message);
+                }
+                (Aggregate::Count, _) => (Some(cell), Some(Sort::Number)),
+                (Aggregate::Min | Aggregate::Max, Some(Sort::Date | Sort::Time)) => {
+                    (Some(cell), sort)
+                }
+                _ => {
+                    need(sort, Sort::Number, word)?;
+                    (Some(cell), sort)
+                }
+            }
+        };
+        let mut tests = Vec::new();
+        for part in only {
+            let (test, sort) = self.cell(part, &inner)?;
+            need(sort, Sort::Bool, "WHERE")?;
+            tests.push(test);
+        }
+        if !counted {
+            let mut inside = Vec::new();
+            cell.iter().chain(&tests).for_each(|cell| cell.leaves(&mut |i| inside.push(i)));
+            if inside.is_empty() {
+                return fail(Code::WrongType, format!("{word} with BY needs a metric before BY."));
+            }
+            // As in an answer: a share of the whole says nothing about who there is. The rows of its table do.
+            let whole = |leaf: &Leaf| {
+                let kept = |i: usize| leaf.keep.get(i).is_some_and(|keep| *keep);
+                (0..inner.keep.len()).all(|i| !inner.keep[i] || kept(i))
+            };
+            there.extend(inside.iter().filter(|i| whole(&self.leaves[**i])));
+            for i in inside {
+                let table = self.leaves[i].table;
+                if !there.iter().any(|i| self.leaves[*i].table == table) {
+                    let name = Expr::Name(self.schema.tables[table].name.clone());
+                    there.push(self.rows(&name, &inner)?);
+                }
+            }
+        }
+        self.eaches += 1;
+        let each = Each {
+            id: self.eaches - 1,
+            what: if counted { Aggregate::Count } else { *what },
+            part: *part,
+            by: places,
+            scope,
+            of: cell,
+            only: tests,
+            there,
+        };
+        Ok((Cell::Each(Box::new(each)), sort))
     }
 
     fn reaching(&self, around: &Around, name: &FieldName) -> Result<Around> {
@@ -717,7 +938,7 @@ impl<'a> Compiler<'a> {
                 (None, None) => matches!(field, Field::Calendar(_)),
             })
         };
-        for (keep, group) in around.keep.iter_mut().zip(self.groups) {
+        for (keep, group) in around.keep.iter_mut().zip(&self.groups) {
             *keep &= !covered(group);
         }
         let stays = |condition: &Condition| -> Result<bool> {
@@ -901,7 +1122,7 @@ impl<'a> Compiler<'a> {
                 self.reach(table, *field)?;
             }
         }
-        if leaf.needs_dates(self.groups) {
+        if leaf.needs_dates(&self.groups) {
             self.reach(table, Field::Calendar(Part::Date))?;
         }
         if let Some(open) = &leaf.open {
@@ -1116,7 +1337,7 @@ impl<'a> Compiler<'a> {
             Expr::Name(name) => {
                 let message = if self.schema.metric(name).is_some() {
                     format!(
-                        "{name} is a metric, and here a field of a row has to stand, such as Sales[Revenue]."
+                        "{name} is a metric, and here a field of a row has to stand, such as Sales[Revenue]. For a metric of each customer say so, as in SUM(revenue BY Orders[Customer] WHERE {name} > 1)."
                     )
                 } else {
                     format!("Which table is {name} in? Write it as in Sales[{name}].")
@@ -1138,6 +1359,7 @@ impl<'a> Compiler<'a> {
                 Code::WrongType,
                 "AT, OVER, OF and WHERE follow a metric, not the field of a row.",
             ),
+            Expr::By(_, field) => only_a_filter(field),
         }
     }
 
@@ -1228,6 +1450,13 @@ fn between(x: &Expr, from: &Expr, to: &Expr) -> Expr {
     let side =
         |op, bound: &Expr| Box::new(Expr::Two(op, Box::new(x.clone()), Box::new(bound.clone())));
     Expr::Two(Op::And, side(Op::Ge, from), side(Op::Le, to))
+}
+
+fn only_a_filter<T>(field: &FieldName) -> Result<T> {
+    let message = format!(
+        "A condition with BY is a filter for a whole question. In a metric it stands in the brackets, as in SUM(revenue BY {field} WHERE orders > 1)."
+    );
+    fail(Code::Unsupported, message)
 }
 
 fn limits(n: i32) -> Result<()> {

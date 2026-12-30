@@ -3,6 +3,7 @@
 //! belongs to the range that begins there. Everything below the first one, or from the last one on, can be one open
 //! range, so that a few very large numbers do not press all others together.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::ser::{Serialize, SerializeMap, Serializer};
@@ -292,7 +293,7 @@ fn nothing(column: &Col) -> Coded {
     Coded { codes, values: Arc::new(values) }
 }
 
-/// Which rows are in one of some ranges, or blank, all at once. `None` when it has to go row by row.
+/// Which rows have one of some numbers, are in one of some ranges, or are blank, all at once. `None` when it has to go row by row.
 pub(crate) fn within(column: &Col, items: &[Value]) -> Option<Vec<bool>> {
     let Data::Exact(v, own) = &column.data else { return None };
     let on_scale = |n: Number| match n {
@@ -301,7 +302,7 @@ pub(crate) fn within(column: &Col, items: &[Value]) -> Option<Vec<bool>> {
         }
         _ => None,
     };
-    let (mut ranges, mut blank) = (Vec::new(), false);
+    let (mut ranges, mut ones, mut blank) = (Vec::new(), HashSet::new(), false);
     for item in items {
         match item {
             Value::Blank => blank = true,
@@ -312,10 +313,16 @@ pub(crate) fn within(column: &Col, items: &[Value]) -> Option<Vec<bool>> {
                     None => i64::MAX,
                 },
             )),
+            Value::Number(n) => {
+                ones.insert(on_scale(*n)?);
+            }
             _ => return None,
         }
     }
-    let one = |x: &i64| ranges.iter().any(|(least, most)| least <= x && x <= most);
+    let one = |x: &i64| {
+        ranges.iter().any(|(least, most)| least <= x && x <= most)
+            || !ones.is_empty() && ones.contains(x)
+    };
     let mut out: Vec<bool> = v.iter().map(one).collect();
     for (out, is_blank) in out.iter_mut().zip(&column.blank) {
         if *is_blank {

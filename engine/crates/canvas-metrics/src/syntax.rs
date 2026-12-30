@@ -222,7 +222,8 @@ pub enum Expr {
         /// The percentile, from 0 to 1.
         #[serde(default, with = "number_option", skip_serializing_if = "Option::is_none")]
         part: Option<Number>,
-        /// `LAST` and `FIRST`: each of these has a last day of its own.
+        /// `LAST` and `FIRST`: each of these has a last day of its own. For any other, `of` is a metric, which is
+        /// worked out for each of these first.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         by: Vec<FieldName>,
         #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
@@ -251,6 +252,8 @@ pub enum Expr {
     /// The number as a part of the whole.
     ShareOf(Box<Expr>, Whole),
     Where(Box<Expr>, Box<Expr>),
+    /// `orders > 1 BY Orders[Customer]`, as a filter: the rows of those for whom it holds.
+    By(Box<Expr>, FieldName),
 }
 
 pub(crate) mod number_text {
@@ -399,7 +402,7 @@ const POSTFIX: u8 = 8;
 impl Expr {
     fn strength(&self) -> u8 {
         match self {
-            Expr::Where(..) => 0,
+            Expr::Where(..) | Expr::By(..) => 0,
             Expr::Two(op, ..) => op.strength(),
             Expr::Not(_) => 3,
             Expr::In(..)
@@ -528,6 +531,10 @@ impl Expr {
                 x.write(f, POSTFIX)?;
                 f.write_str(" WHERE ")?;
                 condition.write(f, 1)
+            }
+            Expr::By(x, field) => {
+                x.write(f, 1)?;
+                write!(f, " BY {field}")
             }
         }
     }

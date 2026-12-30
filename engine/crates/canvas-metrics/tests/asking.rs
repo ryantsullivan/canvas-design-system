@@ -163,7 +163,7 @@ fn a_period_that_one_table_has_only_half_of_is_noted() {
             );
             assert_eq!(
                 n["message"],
-                "Sales ends on 15 Feb 2026, and Targets also counts for the days after it."
+                "Sales has numbers up to 15 Feb 2026, and Targets up to 28 Feb 2026."
             );
             n["metric"].as_str().unwrap().to_string()
         };
@@ -189,6 +189,14 @@ fn a_period_that_one_table_has_only_half_of_is_noted() {
         json!({ "metrics": ["revenue", "target", "so_far"], "where": ["Calendar[Year] = 2026"] }),
     );
     assert_eq!(year, json!([[500.0, 600.0, 200.0]]));
+    // How far apart they are: 15 February to the end of June, and to the end of February.
+    let mut lacks = |metric: &str| {
+        let question =
+            json!({ "metrics": ["revenue", metric], "where": ["Calendar[Year] = 2026"] });
+        page.ok(json!({ "op": "ask", "question": question }))["notes"][0]["lacks"].clone()
+    };
+    assert_eq!(lacks("target"), json!({ "days": 135, "of": 181 }));
+    assert_eq!(lacks("so_far"), json!({ "days": 13, "of": 59 }));
     let months = page.rows(json!({ "metrics": ["target", "so_far"], "by": ["Calendar[Month]"] }));
     let so_far: Vec<&Json> = months.as_array().unwrap().iter().map(|r| &r[2]).collect();
     assert_eq!(
@@ -431,7 +439,7 @@ fn the_examples_in_the_documentation_can_be_read() {
     let text = include_str!("../../../../docs/METRICS.md");
     let model = text.split("```metrics\n").nth(1).unwrap().split("```").next().unwrap();
     let model = canvas_metrics::Model::read(model).unwrap();
-    assert_eq!((model.metrics.len(), model.checks.len(), model.calendar.seasons.len()), (11, 1, 1));
+    assert_eq!((model.metrics.len(), model.checks.len(), model.calendar.seasons.len()), (12, 1, 1));
     for row in
         text.split("## The words").nth(1).unwrap().split("`Calendar`").next().unwrap().lines()
     {

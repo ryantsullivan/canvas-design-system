@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 use crate::adding::{Added, OUT, add_up};
 use crate::calendar::{Day, Unit};
 use crate::compile::{self, Around, Cell, Compiler, Condition, Leaf, Reaching, Row, Step};
+use crate::each::{Place, Working, filled, picked};
 use crate::error::{Code, Problem, Result, fail};
 use crate::lines::{Metric, Model, Shown, is_currency};
 use crate::ops;
 use crate::question::{
-    Answer, Asked, Checked, Column, Filter, Note, NoteCode, Question, Top, Unworkable, Value,
+    Answer, Asked, Checked, Column, Filter, Lacks, Note, NoteCode, Question, Top, Unworkable, Value,
 };
 use crate::ranges::{self, Cut, MOST_SHOWN};
 use crate::rows::{Coded, Kept, Reach, part_shown, part_value, work_out};
@@ -29,6 +30,8 @@ pub struct Engine {
     links: Vec<LinkReport>,
     kept: Kept,
     ready: bool,
+    /// Those for whom the filters with `BY` of the question at hand hold.
+    listed: Vec<(FieldName, Vec<Value>)>,
 }
 
 /// What a metric is made of.
@@ -81,7 +84,7 @@ pub struct Rows {
 }
 
 /// The groups of the question that are no stretches of time, and what stands for them in each row.
-struct Dimension {
+pub(crate) struct Dimension {
     codes: Arc<Coded>,
     /// For a top five: the new number of each value, the blank last. `NONE` leaves its rows out.
     renamed: Option<Arc<Vec<u32>>>,
@@ -192,27 +195,30 @@ impl Grid {
 
 /// What a leaf came to: a value for each group that has rows.
 #[derive(Default)]
-struct Found {
-    values: Map<Vec<u32>, Value>,
+pub(crate) struct Found {
+    pub values: Map<Vec<u32>, Value>,
     /// The same reason for all of them.
-    why: Option<Unworkable>,
+    pub why: Option<Unworkable>,
     cut: bool,
     short: bool,
     /// The periods of the leaf whose window would begin before the data.
-    unknown: Vec<u32>,
-    /// How the leaf's own periods follow from those of the answer. `None` when they are the same.
-    period_of: Option<Vec<u32>>,
+    pub unknown: Vec<u32>,
+    /// How the leaf's own periods follow from those of all groups. `None` when they are the same.
+    pub period_of: Option<Vec<u32>>,
 }
 
-struct Asking<'a> {
+pub(crate) struct Asking<'a> {
     schema: &'a Schema,
     kept: &'a mut Kept,
     /// Up to which day the tables of the question count.
     reaches: Map<usize, Reach>,
-    groups: Vec<Field>,
+    /// Those of the question, and after them those that something is worked out for each of.
+    pub groups: Vec<Field>,
     dimensions: Vec<Option<Dimension>>,
     /// The first and the last day that any table of the question has.
     ends: Option<(Day, Day)>,
+    /// Some day of each period of all groups together.
+    all: Vec<Day>,
     /// All days that a period of the answer can have.
     from: Day,
     to: Day,
@@ -392,6 +398,9 @@ impl Engine {
         if question.metrics.is_empty() {
             return fail(Code::Unsupported, "A question needs a metric.");
         }
+        let mut own = question.clone();
+        own.filters = self.picked_by(question)?;
+        let question = &own;
         let mut answer = self.once(question)?;
         if question.total {
             let all = Question {
@@ -445,6 +454,64 @@ impl Engine {
     }
 
     fn once(&mut self, question: &Question) -> Result<Answer> {
+        self.answered(question, MOST_ROWS)
+    }
+
+    /// Puts the values in the place of each filter such as `orders > 1 BY Orders[Customer]`. Those are found among
+    /// what the other filters let through, once for the whole question.
+    fn picked_by(&mut self, question: &Question) -> Result<Vec<Filter>> {
+        self.listed.clear();
+        let mut filters = Vec::new();
+        let mut each = Vec::new();
+        for filter in &question.filters {
+            let x = match filter {
+                Filter::Text(text) => Some(crate::parse::expr(text)?),
+                Filter::Parts(x) => Some(x.clone()),
+                _ => None,
+            };
+            match x {
+                Some(Expr::By(x, field)) => each.push((x, field)),
+                _ => filters.push(filter.clone()),
+            }
+        }
+        let mut found = Vec::new();
+        for (x, field) in each {
+            let own = Question {
+                metrics: vec![Asked::Own(crate::question::Own {
+                    name: "filter".into(),
+                    is: x.to_string(),
+                })],
+                by: vec![crate::question::Group::Field(field.clone())],
+                filters: filters.clone(),
+                as_of: question.as_of,
+                ..Question::default()
+            };
+            let mut values = Vec::new();
+            for mut row in self.answered(&own, usize::MAX)?.rows {
+                match row.pop() {
+                    Some(Value::Bool(yes)) => {
+                        values.extend(row.pop().filter(|value| yes && *value != Value::Blank));
+                    }
+                    Some(Value::Error(_)) => {
+                        let message = format!("{x} cannot be worked out for each {field}.");
+                        return Err(Problem::new(Code::Unsupported, message).field(&field));
+                    }
+                    Some(Value::Blank) => {}
+                    _ => {
+                        let message = format!(
+                            "A filter needs a yes or no before BY, as in orders > 1 BY {field}."
+                        );
+                        return fail(Code::WrongType, message);
+                    }
+                }
+            }
+            found.push((field, values));
+        }
+        self.listed = found;
+        Ok(filters)
+    }
+
+    fn answered(&mut self, question: &Question, most: usize) -> Result<Answer> {
         let top = match &question.top {
             Some(top) => Some((top, self.ranked(question, top)?)),
             None => None,
@@ -507,6 +574,9 @@ impl Engine {
                 Filter::Picked(picked) => conditions.push(compiler.picked(picked)?),
             }
         }
+        for (field, values) in &self.listed {
+            conditions.push(compiler.condition(picked(schema.field(field)?, values.clone()).is));
+        }
         let around = Around { keep: vec![true; groups.len()], conditions, ..Around::default() };
 
         let mut cells = Vec::new();
@@ -532,16 +602,17 @@ impl Engine {
             let (mut cell, _) = compiler.cell(x, &around).map_err(|p| p.on(name))?;
             // The metric's own last day: the first at which one of its tables ends.
             let mut own = std::mem::take(&mut compiler.leaves);
+            let all = compiler.groups.len();
+            leaves.iter_mut().chain(&mut own).for_each(|leaf| leaf.keep.resize(all, false));
             last_ends(&mut self.kept, schema, &mut own)?;
-            let moved = |leaf: &Leaf| !leaf.steps.is_empty() || leaf.open.is_some();
             let mut as_of = question.as_of;
-            if as_of.is_none() && own.iter().any(moved) {
-                let reaches = reaches(&mut self.kept, schema, &own, &groups)?;
+            if as_of.is_none() && own.iter().any(moves) {
+                let reaches = reaches(&mut self.kept, schema, &own, &compiler.groups)?;
                 as_of = common_end(&own, &reaches).map(|(last, _)| last);
             }
             let mut places = Vec::new();
             for leaf in &mut own {
-                leaf.as_of = as_of.filter(|_| moved(leaf));
+                leaf.as_of = as_of.filter(|_| moves(leaf));
                 places.push(leaves.iter().position(|l| l == leaf).unwrap_or(leaves.len()));
                 if places.last() == Some(&leaves.len()) {
                     leaves.push(leaf.clone());
@@ -551,9 +622,11 @@ impl Engine {
             cells.push((name.clone(), cell));
         }
         // A share of the whole says nothing about which groups there are. The rows of its table do.
+        let shown = compiler.shown;
+        let is_shown = |leaf: &Leaf| leaf.keep[..shown].iter().all(|keep| *keep);
         for i in 0..leaves.len() {
             let table = leaves[i].table;
-            let divided = |leaf: &Leaf| leaf.table == table && leaf.keep.iter().all(|keep| *keep);
+            let divided = |leaf: &Leaf| leaf.table == table && is_shown(leaf);
             if !leaves.iter().any(divided) {
                 let leaf = Leaf {
                     what: Aggregate::Count,
@@ -561,7 +634,7 @@ impl Engine {
                     of: None,
                     part: None,
                     by: Vec::new(),
-                    keep: around.keep.clone(),
+                    keep: (0..compiler.groups.len()).map(|i| i < shown).collect(),
                     conditions: around.conditions.clone(),
                     own: Vec::new(),
                     steps: Vec::new(),
@@ -578,50 +651,11 @@ impl Engine {
                 }
             }
         }
+        let eaches = compiler.eaches;
+        let groups = compiler.groups;
+        units.resize(groups.len(), Cut::None);
 
-        let mut ends: Option<(Day, Day)> = None;
-        for leaf in leaves.iter().filter(|leaf| leaf.needs_dates(&groups)) {
-            if let Some((first, last)) = self.kept.ends(schema, leaf.table)? {
-                let last =
-                    leaf.open.as_ref().and_then(|open| open.last).map_or(last, |d| d.max(last));
-                ends = Some(ends.map_or((first, last), |e| (e.0.min(first), e.1.max(last))));
-            }
-        }
-        let reaches = reaches(&mut self.kept, schema, &leaves, &groups)?;
-        let calendar = &schema.model.calendar;
-        // Whole years, by both calendars, so that no period is cut off at the ends of the data.
-        let (from, to) = ends.map_or((0, 0), |(first, last)| {
-            let start = |day| calendar.start(calendar.start(day, Unit::Week), Unit::Year);
-            (start(first), calendar.end(calendar.end(last, Unit::Week), Unit::Year))
-        });
-        if to - from > 400_000 {
-            return fail(
-                Code::NoData,
-                "The dates of a table are more than a thousand years apart.",
-            );
-        }
-
-        let mut dimensions = Vec::new();
-        for (field, cut) in groups.iter().zip(&units) {
-            dimensions.push(match field {
-                Field::Own(t, c) => {
-                    let mut codes = self.kept.codes(schema, *t, (*t, *c), *cut)?;
-                    if let (Some(own), Cut::None) = (schema.stages(*field), cut) {
-                        // A stage where nobody stopped is one all the same.
-                        let mut values = codes.values.to_vec();
-                        for stage in own {
-                            let stage = Value::Text(stage.as_str().into());
-                            if !values.contains(&stage) {
-                                values.push(stage);
-                            }
-                        }
-                        codes = Arc::new(Coded { codes: Vec::new(), values: Arc::new(values) });
-                    }
-                    Some(Dimension { codes, renamed: None })
-                }
-                _ => None,
-            });
-        }
+        let mut asking = Asking::new(&mut self.kept, schema, groups, &units, &leaves)?;
         let mut rest = 0;
         if let Some((top, (_, left))) = &top
             && top.rest
@@ -640,7 +674,7 @@ impl Engine {
                 .by
                 .iter()
                 .position(|g| same_name(&g.field().to_string(), &top.field.to_string()));
-            let Some(dimension) = at.and_then(|at| dimensions[at].as_mut()) else {
+            let Some(dimension) = at.and_then(|at| asking.dimensions[at].as_mut()) else {
                 return fail(
                     Code::Unsupported,
                     "A period cannot be part of a top five. Take a field of a table.",
@@ -659,22 +693,11 @@ impl Engine {
             rest = *left;
         }
 
-        let mut asking = Asking {
-            schema,
-            kept: &mut self.kept,
-            reaches,
-            groups,
-            dimensions,
-            ends,
-            from,
-            to,
-            grids: Vec::new(),
-        };
         let mut found = Vec::with_capacity(leaves.len());
         for leaf in &leaves {
             found.push(asking.leaf(leaf, &units)?);
         }
-        asking.answer(question, columns, &cells, &leaves, &found, &around, rest)
+        asking.answer(question, columns, &cells, &leaves, &found, &around, rest, (eaches, most))
     }
 
     /// Whether the numbers that somebody knows still come out.
@@ -765,6 +788,8 @@ impl Engine {
         let (mut filters, mut inputs) = (ask.filters.clone(), ask.inputs.clone());
         settle(&self.schema.model.scenarios, &mut filters, &mut inputs)?;
         self.schema.move_inputs(&inputs)?;
+        let own = Question { filters, as_of: ask.as_of, ..Question::default() };
+        let filters = self.picked_by(&own)?;
         let schema = &self.schema;
         let metric = match &ask.metric {
             Some(Asked::Named(name)) => (name.clone(), Expr::Name(name.clone())),
@@ -783,12 +808,23 @@ impl Engine {
                 Filter::Picked(picked) => conditions.push(compiler.picked(picked)?),
             }
         }
+        for (field, values) in &self.listed {
+            conditions.push(compiler.condition(picked(schema.field(field)?, values.clone()).is));
+        }
         let around = Around { conditions, ..Around::default() };
-        compiler.cell(&metric.1, &around)?;
+        let (cell, _) = compiler.cell(&metric.1, &around)?;
         let mut leaves = std::mem::take(&mut compiler.leaves);
+        let all = compiler.groups.len();
+        leaves.iter_mut().for_each(|leaf| leaf.keep.resize(all, false));
         last_ends(&mut self.kept, schema, &mut leaves)?;
         let reaches = reaches(&mut self.kept, schema, &leaves, &[])?;
         let as_of = ask.as_of.or(common_end(&leaves, &reaches).map(|(last, _)| last));
+        if compiler.eaches > 0 {
+            for leaf in &mut leaves {
+                leaf.as_of = as_of.filter(|_| moves(leaf));
+            }
+            only_those(&mut self.kept, schema, &compiler, &cell, &mut leaves)?;
+        }
         for leaf in &mut leaves {
             leaf.as_of = as_of;
             if let Some(Reaching { field: field @ Field::Own(t, c), picked }) = leaf.reaching.take()
@@ -837,6 +873,7 @@ impl Engine {
                     groups: Vec::new(),
                     dimensions: Vec::new(),
                     ends,
+                    all: Vec::new(),
                     from: start(first),
                     to: calendar.end(calendar.end(last, Unit::Week), Unit::Year),
                     grids: Vec::new(),
@@ -918,7 +955,73 @@ impl Engine {
     }
 }
 
-impl Asking<'_> {
+impl<'a> Asking<'a> {
+    fn new(
+        kept: &'a mut Kept,
+        schema: &'a Schema,
+        groups: Vec<Field>,
+        units: &[Cut],
+        leaves: &[Leaf],
+    ) -> Result<Asking<'a>> {
+        let mut ends: Option<(Day, Day)> = None;
+        for leaf in leaves.iter().filter(|leaf| leaf.needs_dates(&groups)) {
+            if let Some((first, last)) = kept.ends(schema, leaf.table)? {
+                let last =
+                    leaf.open.as_ref().and_then(|open| open.last).map_or(last, |d| d.max(last));
+                ends = Some(ends.map_or((first, last), |e| (e.0.min(first), e.1.max(last))));
+            }
+        }
+        let reaches = reaches(kept, schema, leaves, &groups)?;
+        let calendar = &schema.model.calendar;
+        // Whole years, by both calendars, so that no period is cut off at the ends of the data.
+        let (from, to) = ends.map_or((0, 0), |(first, last)| {
+            let start = |day| calendar.start(calendar.start(day, Unit::Week), Unit::Year);
+            (start(first), calendar.end(calendar.end(last, Unit::Week), Unit::Year))
+        });
+        if to - from > 400_000 {
+            return fail(
+                Code::NoData,
+                "The dates of a table are more than a thousand years apart.",
+            );
+        }
+
+        let mut dimensions = Vec::new();
+        for (field, cut) in groups.iter().zip(units) {
+            dimensions.push(match field {
+                Field::Own(t, c) => {
+                    let mut codes = kept.codes(schema, *t, (*t, *c), *cut)?;
+                    if let (Some(own), Cut::None) = (schema.stages(*field), cut) {
+                        // A stage where nobody stopped is one all the same.
+                        let mut values = codes.values.to_vec();
+                        for stage in own {
+                            let stage = Value::Text(stage.as_str().into());
+                            if !values.contains(&stage) {
+                                values.push(stage);
+                            }
+                        }
+                        codes = Arc::new(Coded { codes: Vec::new(), values: Arc::new(values) });
+                    }
+                    Some(Dimension { codes, renamed: None })
+                }
+                _ => None,
+            });
+        }
+        let mut asking = Asking {
+            schema,
+            kept,
+            reaches,
+            groups,
+            dimensions,
+            ends,
+            all: Vec::new(),
+            from,
+            to,
+            grids: Vec::new(),
+        };
+        asking.all = asking.periods(asking.parts(|_| true)).day;
+        Ok(asking)
+    }
+
     /// The groups of a leaf that are stretches of time.
     fn parts(&self, keep: impl Fn(usize) -> bool) -> Vec<Part> {
         let mut parts = Vec::new();
@@ -1033,12 +1136,9 @@ impl Asking<'_> {
     }
 
     /// Which groups divide a leaf and are no stretches of time.
-    fn steady_groups(&self, keep: &[bool]) -> Vec<usize> {
+    pub fn steady_groups(&self, keep: &[bool]) -> Vec<usize> {
         (0..self.groups.len())
-            .filter(|i| {
-                keep[*i]
-                    && !matches!(self.groups[*i], Field::Calendar(part) if part.unit().is_some())
-            })
+            .filter(|i| keep.get(*i).is_some_and(|keep| *keep) && !self.is_stretch(*i))
             .collect()
     }
 
@@ -1302,9 +1402,8 @@ impl Asking<'_> {
         let all_parts = self.parts(|_| true);
         let periods = self.periods(parts);
         if periods.parts != all_parts {
-            let all = self.periods(all_parts);
             let one = |day: &Day| periods.of_day[(*day - self.from) as usize];
-            let mut of: Vec<u32> = all.day.iter().map(one).collect();
+            let mut of: Vec<u32> = self.all.iter().map(one).collect();
             // Rows without a date.
             of.push(if periods.parts.is_empty() { 0 } else { periods.day.len() as u32 });
             found.period_of = Some(of);
@@ -1571,11 +1670,10 @@ impl Asking<'_> {
         Ok(out)
     }
 
-    /// Whether a leaf counts for days after this one, in a period of the answer.
-    fn goes_past(&self, leaf: &Leaf, until: Day) -> bool {
-        let Some(reach) = self.reaches.get(&leaf.table).filter(|_| adds_over_time(leaf)) else {
-            return false;
-        };
+    /// Up to which day a leaf counts, and how many of its days come after this one. `None` when none does, in all of the
+    /// periods of the answer.
+    fn goes_past(&self, leaf: &Leaf, until: Day) -> Option<(Day, Lacks)> {
+        let reach = self.reaches.get(&leaf.table).filter(|_| adds_over_time(leaf))?;
         let calendar = &self.schema.model.calendar;
         let mut last = if reach.sure { reach.last } else { Day::MAX };
         // What is cut at a day still has all of the month that a row on its first day stands for.
@@ -1591,15 +1689,23 @@ impl Asking<'_> {
         if self.from == self.to {
             // The question does not say which days, so it is about all of them.
             let whole = reach.last.max(until);
-            return last.min(calendar.end(whole, Unit::Year) - 1) > until;
+            let last = last.min(calendar.end(whole, Unit::Year) - 1);
+            let lacks = Lacks { days: last - until, of: last - reach.first + 1 };
+            return (last > until).then_some((last, lacks));
         }
         let periods = self.periods(self.parts(|i| leaf.keep[i]));
         let runs = self.runs_of(&leaf.conditions, Some(&periods));
-        runs.iter().flatten().any(|(from, to)| {
-            *from <= last.min(if reach.sure { last } else { reach.first })
-                && *to > reach.first
-                && last.min(to - 1) > until
-        })
+        let mut past = None;
+        for (from, to) in runs.iter().flatten() {
+            let end = last.min(to - 1);
+            if *from <= last.min(if reach.sure { last } else { reach.first }) && *to > reach.first {
+                let (upto, lacks) = past.get_or_insert((end, Lacks { days: 0, of: 0 }));
+                *upto = end.max(*upto);
+                lacks.of += end - from.max(&reach.first) + 1;
+                lacks.days += (end - until.max(from - 1)).max(0);
+            }
+        }
+        past.filter(|(_, lacks)| lacks.days > 0)
     }
 
     /// Whether a leaf also counts for days before the one on which the last of the tables begins, in a period that has
@@ -1718,6 +1824,53 @@ impl Asking<'_> {
         Ok(())
     }
 
+    pub fn is_stretch(&self, group: usize) -> bool {
+        matches!(self.groups[group], Field::Calendar(part) if part.unit().is_some())
+    }
+
+    /// The code of a row that has no value for a group that is no stretch of time.
+    pub fn blank_of(&self, group: usize) -> u32 {
+        match (self.groups[group], &self.dimensions[group]) {
+            (Field::Calendar(part), _) => steady(&self.schema.model.calendar, part) as u32,
+            (_, Some(dimension)) => dimension.size() as u32,
+            _ => 0,
+        }
+    }
+
+    /// The number that each period of all groups has among the periods of only some of them. The last is that of the
+    /// rows without a date.
+    pub fn numbers(&self, keep: &dyn Fn(usize) -> bool) -> Vec<u32> {
+        let own = self.periods(self.parts(keep));
+        let one = |day: &Day| own.of_day[(*day - self.from) as usize];
+        let mut numbers: Vec<u32> = self.all.iter().map(one).collect();
+        numbers.push(if own.parts.is_empty() { 0 } else { own.day.len() as u32 });
+        numbers
+    }
+
+    /// The value of a group at a place, as an answer shows it.
+    pub fn value_at(&self, group: usize, place: &Place, rest: usize) -> Value {
+        let calendar = &self.schema.model.calendar;
+        let code = place.codes[group];
+        match (self.groups[group], &self.dimensions[group]) {
+            (Field::Calendar(part), _) if self.is_stretch(group) => {
+                let day = self.all.get(place.period as usize);
+                day.map_or(Value::Blank, |day| part_shown(calendar, part, *day))
+            }
+            (Field::Calendar(Part::Weekday), _) if code == 7 => Value::Blank,
+            // The first day of all was a Thursday.
+            (Field::Calendar(Part::Weekday), _) => {
+                part_shown(calendar, Part::Weekday, code as Day - 3)
+            }
+            (Field::Calendar(_), _) => {
+                let season = calendar.seasons.get(code as usize);
+                season.map_or(Value::Blank, |s| Value::Text(s.name.as_str().into()))
+            }
+            (_, Some(d)) if code as usize == d.size() + 1 => Value::Rest(rest),
+            (_, Some(d)) => d.codes.values.get(code as usize).cloned().unwrap_or(Value::Blank),
+            _ => Value::Blank,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn answer(
         &self,
@@ -1728,24 +1881,49 @@ impl Asking<'_> {
         found: &[Found],
         around: &Around,
         rest: usize,
+        (eaches, most): (usize, usize),
     ) -> Result<Answer> {
         let calendar = &self.schema.model.calendar;
+        let shown = around.keep.len();
         let steady = self.steady_groups(&around.keep);
-        let periods = self.periods(self.parts(|_| true));
+        let periods = self.periods(self.parts(|i| i < shown));
+        // Some period of all groups for each of the answer.
+        let of_all = self.numbers(&|i| i < shown);
+        let mut some = vec![0; periods.day.len() + 1];
+        for (all, own) in of_all.iter().enumerate().rev() {
+            some[*own as usize] = all as u32;
+        }
 
         // Every group that some table has rows for.
         let mut keys: Vec<Vec<u32>> = Vec::new();
         let mut seen: std::collections::HashSet<Vec<u32>> = std::collections::HashSet::new();
         for (leaf, found) in leaves.iter().zip(found) {
-            if leaf.keep.iter().all(|keep| *keep) {
+            if !leaf.keep[..shown].iter().all(|keep| *keep) {
+                continue;
+            }
+            if leaf.keep[shown..].iter().all(|keep| !*keep) {
                 for key in found.values.keys() {
                     if seen.insert(key.clone()) {
                         keys.push(key.clone());
                     }
                 }
+                continue;
+            }
+            // Only the groups that show, which come first.
+            let mut among: Vec<u32> = vec![0; of_all.len()];
+            for (all, own) in of_all.iter().enumerate() {
+                let leafs = found.period_of.as_ref().map_or(all as u32, |of| of[all]);
+                among[leafs as usize] = *own;
+            }
+            for key in found.values.keys() {
+                let mut own = key[..steady.len()].to_vec();
+                own.push(key.last().map_or(0, |period| among[*period as usize]));
+                if seen.insert(own.clone()) {
+                    keys.push(own);
+                }
             }
         }
-        if self.groups.is_empty() {
+        if shown == 0 {
             keys = vec![vec![0]];
         }
         if let (true, Some((first, last)), false) =
@@ -1771,65 +1949,18 @@ impl Asking<'_> {
 
         self.fill_ranges(&steady, &mut keys, &mut seen)?;
 
-        // Which of the codes of a key each leaf has.
-        let places: Vec<Vec<usize>> = leaves
-            .iter()
-            .map(|leaf| (0..steady.len()).filter(|i| leaf.keep[steady[*i]]).collect())
-            .collect();
+        let own: Vec<&Cell> = cells.iter().map(|(_, cell)| cell).collect();
+        let working = Working::new(self, leaves, found, &own, eaches);
         let mut rows: Vec<Vec<Value>> = Vec::with_capacity(keys.len());
         for key in &keys {
-            let mut row = Vec::with_capacity(columns.len());
-            for (i, field) in self.groups.iter().enumerate() {
-                let steady_at = steady.iter().position(|s| *s == i);
-                row.push(match (field, steady_at) {
-                    (Field::Calendar(part), None) => {
-                        let period = key[steady.len()] as usize;
-                        let day = periods.day.get(period);
-                        day.map_or(Value::Blank, |day| part_shown(calendar, *part, *day))
-                    }
-                    (Field::Calendar(Part::Weekday), Some(at)) => {
-                        // The first day of all was a Thursday.
-                        let code = key[at] as Day;
-                        if code == 7 {
-                            Value::Blank
-                        } else {
-                            part_shown(calendar, Part::Weekday, code - 3)
-                        }
-                    }
-                    (Field::Calendar(_), Some(at)) => calendar
-                        .seasons
-                        .get(key[at] as usize)
-                        .map_or(Value::Blank, |s| Value::Text(s.name.as_str().into())),
-                    (Field::Own(..), Some(at)) => {
-                        let code = key[at] as usize;
-                        match &self.dimensions[i] {
-                            Some(d) if code == d.size() + 1 => Value::Rest(rest),
-                            Some(d) => d.codes.values.get(code).cloned().unwrap_or(Value::Blank),
-                            None => Value::Blank,
-                        }
-                    }
-                    (Field::Own(..), None) => Value::Blank,
-                });
+            let mut codes = vec![0; self.groups.len()];
+            for (group, code) in steady.iter().zip(key) {
+                codes[*group] = *code;
             }
-            let leaf_value = |i: usize| -> Value {
-                let found = &found[i];
-                if let Some(why) = found.why {
-                    return Value::Error(why);
-                }
-                let mut own: Vec<u32> = places[i].iter().map(|at| key[*at]).collect();
-                let period = key[steady.len()];
-                own.push(found.period_of.as_ref().map_or(period, |of| of[period as usize]));
-                found.values.get(&own).cloned().unwrap_or_else(|| match leaves[i].what {
-                    // Nothing was counted.
-                    Aggregate::Count | Aggregate::CountUnique
-                        if own.last().is_none_or(|period| !found.unknown.contains(period)) =>
-                    {
-                        Value::Number(crate::number::Number::ZERO)
-                    }
-                    _ => Value::Blank,
-                })
-            };
-            row.extend(cells.iter().map(|(_, cell)| cell.value(&leaf_value)));
+            let place = Place { codes, period: some[key[steady.len()] as usize] };
+            let mut row = Vec::with_capacity(columns.len());
+            row.extend((0..shown).map(|group| self.value_at(group, &place, rest)));
+            row.extend(cells.iter().map(|(_, cell)| working.value(cell, &place)));
             rows.push(row);
         }
 
@@ -1849,9 +1980,8 @@ impl Asking<'_> {
             };
             order.push((at, wanted.down));
         }
-        order.extend((0..self.groups.len()).map(|at| (at, false)));
-        let is_rest =
-            |row: &[Value]| row[..self.groups.len()].iter().any(|v| matches!(v, Value::Rest(_)));
+        order.extend((0..shown).map(|at| (at, false)));
+        let is_rest = |row: &[Value]| row[..shown].iter().any(|v| matches!(v, Value::Rest(_)));
         let listed: Vec<Option<&[String]>> =
             self.groups.iter().map(|group| self.schema.order(*group)).collect();
         // Stages are in their own order, and what is none of them comes after.
@@ -1867,7 +1997,7 @@ impl Asking<'_> {
         ops::put_in_order(&mut rows, |a, b| {
             // Within a period, the rest comes after the others, however large it is.
             let first = order.first().map(|(at, _)| *at);
-            let of_metric = first.is_some_and(|at| at >= self.groups.len());
+            let of_metric = first.is_some_and(|at| at >= shown);
             let rest =
                 if of_metric { is_rest(a).cmp(&is_rest(b)) } else { std::cmp::Ordering::Equal };
             order.iter().fold(rest, |so_far, (at, down)| {
@@ -1876,7 +2006,7 @@ impl Asking<'_> {
                     .then_with(|| ops::for_show(&a[*at], &b[*at], *down))
             })
         });
-        let limit = question.limit.unwrap_or(MOST_ROWS).min(MOST_ROWS);
+        let limit = question.limit.unwrap_or(most).min(most);
         let more = rows.len().saturating_sub(limit);
         rows.truncate(limit);
 
@@ -1895,14 +2025,14 @@ impl Asking<'_> {
             };
             let mut note = |code, message: &str, until| {
                 let (metric, message) = (name.clone(), message.to_string());
-                notes.push(Note { code, metric, message, until });
+                notes.push(Note { code, metric, message, until, lacks: None });
             };
             let mut as_of = None;
             cell.leaves(&mut |i| as_of = as_of.or(leaves[i].as_of));
             if own(&|found| found.cut) {
                 note(
                     NoteCode::PartPeriod,
-                    "The last period is not over. The earlier one is counted up to the same day.",
+                    "The last period is not over, so it is compared with the same days of the earlier one.",
                     as_of,
                 );
             }
@@ -1923,7 +2053,7 @@ impl Asking<'_> {
                     stops |= !leaf.steps.is_empty();
                     let free = Leaf { steps: Vec::new(), ..leaf.clone() };
                     let up_to = leaf.steps.iter().any(|step| matches!(step, Step::UpTo(_)));
-                    if long.is_none() && !up_to && self.goes_past(&free, until) {
+                    if long.is_none() && !up_to && self.goes_past(&free, until).is_some() {
                         long = Some(leaf.table);
                     }
                 });
@@ -1974,24 +2104,75 @@ impl Asking<'_> {
             if let Some((until, short)) = even {
                 let mut long = None;
                 cell.leaves(&mut |i| {
-                    if long.is_none() && self.goes_past(&leaves[i], until) {
-                        long = Some(leaves[i].table);
+                    if long.is_none() {
+                        long =
+                            self.goes_past(&leaves[i], until).map(|past| (leaves[i].table, past));
                     }
                 });
-                if let Some(long) = long {
+                if let Some((long, (last, lacks))) = long {
                     let name = |table: usize| &self.schema.tables[table].name;
                     let message = format!(
-                        "{} ends on {}, and {} also counts for the days after it.",
+                        "{} has numbers up to {}, and {} up to {}.",
                         name(short),
                         calendar.name(until, Unit::Day),
                         name(long),
+                        calendar.name(last, Unit::Day),
                     );
                     note(NoteCode::UnevenEnd, &message, Some(until));
+                    notes.last_mut().unwrap().lacks = Some(lacks);
                 }
             }
         }
         Ok(Answer { columns, rows, total: None, more, notes })
     }
+}
+
+/// Whether a leaf takes from other days than those that somebody looks at.
+fn moves(leaf: &Leaf) -> bool {
+    !leaf.steps.is_empty() || leaf.open.is_some()
+}
+
+/// Leaves only the rows of those that a number counts, where it is worked out for each of something.
+fn only_those(
+    kept: &mut Kept,
+    schema: &Schema,
+    compiler: &Compiler,
+    cell: &Cell,
+    leaves: &mut [Leaf],
+) -> Result<()> {
+    let mut wanted: Vec<(Vec<usize>, Condition)> = Vec::new();
+    let units = vec![Cut::None; compiler.groups.len()];
+    let mut asking = Asking::new(kept, schema, compiler.groups.clone(), &units, leaves)?;
+    let mut found = Vec::new();
+    for leaf in leaves.iter() {
+        found.push(asking.leaf(leaf, &units)?);
+    }
+    let working = Working::new(&asking, leaves, &found, &[cell], compiler.eaches);
+    let all = Place { codes: vec![0; asking.groups.len()], period: 0 };
+    let mut unknown = false;
+    cell.eaches(&mut |each| {
+        let mut own = Vec::new();
+        each.leaves(&mut |i| own.push(i));
+        let conditions = if each.only.is_empty() {
+            each.by.iter().map(|group| filled(asking.groups[*group])).collect()
+        } else {
+            // Inside another one, who counts depends on whom one looks at.
+            let outside = !each.scope.contains(&true);
+            Vec::from_iter(working.condition(each, &all).filter(|_| outside))
+        };
+        unknown |= conditions.is_empty();
+        wanted.extend(conditions.into_iter().map(|one| (own.clone(), one)));
+    });
+    if unknown {
+        return fail(Code::Unsupported, "The rows behind this number cannot be listed.");
+    }
+    for (own, condition) in wanted {
+        let condition = Arc::new(condition);
+        for i in own {
+            leaves[i].conditions.push(condition.clone());
+        }
+    }
+    Ok(())
 }
 
 /// Whether a leaf adds something up over time. What there was on one day does not.
@@ -2120,7 +2301,7 @@ fn on_day(condition: &Condition, calendar: &crate::calendar::Calendar, day: Day)
 }
 
 impl Cell {
-    fn leaves(&self, each: &mut dyn FnMut(usize)) {
+    pub fn leaves(&self, each: &mut dyn FnMut(usize)) {
         match self {
             Cell::Is(_) => {}
             Cell::Leaf(i) => each(*i),
@@ -2130,6 +2311,7 @@ impl Cell {
                 b.leaves(each);
             }
             Cell::Call(_, args) => args.iter().for_each(|x| x.leaves(each)),
+            Cell::Each(all) => all.leaves(each),
         }
     }
 }

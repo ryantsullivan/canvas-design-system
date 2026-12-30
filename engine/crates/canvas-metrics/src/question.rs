@@ -293,6 +293,16 @@ pub struct Note {
     /// The last day that is counted, or that every table has.
     #[serde(with = "day", skip_serializing_if = "Option::is_none")]
     pub until: Option<Day>,
+    /// With `uneven_end`: how much shorter the one table is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lacks: Option<Lacks>,
+}
+
+/// How many days one table is without, of those that another one counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Lacks {
+    pub days: Day,
+    pub of: Day,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

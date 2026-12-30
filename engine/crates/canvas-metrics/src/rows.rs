@@ -1,7 +1,7 @@
 //! What is worked out row by row, and kept: columns, conditions and the days of a table. A page asks many
 //! questions with the same filters, so most of this is worked out once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::calendar::{Calendar, Day, Unit, WEEKDAYS, civil, day_of, weekday};
@@ -364,6 +364,20 @@ impl Kept {
             let column = &s.tables[t].columns[c].2;
             if column.bad.is_empty() {
                 if let Data::Text(codes, words) = &column.data {
+                    // Those that a filter with `BY` found can be many.
+                    if let Row::In(x, items) = &condition.is
+                        && let (Row::Field(_), true) = (&**x, items.len() > 16)
+                    {
+                        let text = |item: &Value| match item {
+                            Value::Text(text) => Some(text.clone()),
+                            _ => None,
+                        };
+                        let own: HashSet<Arc<str>> = items.iter().filter_map(text).collect();
+                        let blank = items.contains(&Value::Blank);
+                        let each: Vec<bool> = words.iter().map(|word| own.contains(word)).collect();
+                        let one = |code: &u32| each.get(*code as usize).copied().unwrap_or(blank);
+                        return Ok(Mask { rows: codes.iter().map(one).collect(), bad });
+                    }
                     // Once for each different text.
                     let mut test =
                         |value: Value| holds(work_out(&condition.is, calendar, &|_| value.clone()));

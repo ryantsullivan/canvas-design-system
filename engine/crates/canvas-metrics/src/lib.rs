@@ -28,6 +28,7 @@ mod adding;
 mod calendar;
 mod clock;
 mod compile;
+mod each;
 mod engine;
 mod error;
 mod json;
