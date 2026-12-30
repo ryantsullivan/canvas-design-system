@@ -102,12 +102,14 @@ permissions:
   id-token: write
 jobs:
   site:
-    uses: ryantsullivan/canvas-design-system/.github/workflows/site.yml@main
+    uses: ryantsullivan/canvas-design-system/.github/workflows/site.yml@<full commit>
+    with:
+      builder: <the same full commit>
 ```
 
 The owner turns it on once per repository: Settings, Pages, and "GitHub Actions" as the source. The site is then at
-`https://<owner>.github.io/<plugin>/`. A pull request only builds it. The builder comes from main here, so a change
-to the look reaches a site the next time it is built.
+`https://<owner>.github.io/<plugin>/`. A pull request only builds it. The commit is
+written out, so nothing that changes here changes a site before its repository takes the new commit.
 
 ## The engine
 

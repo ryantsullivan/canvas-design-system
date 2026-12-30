@@ -29,6 +29,12 @@ describe('the documentation site', () => {
     );
   });
 
+  it('leaves stars in code alone, and bold around code', () => {
+    expect(markdown('`__bold__` is `**bold**`, **and `a` too**.')).toBe(
+      '<p><code>__bold__</code> is <code>**bold**</code>, <strong>and <code>a</code> too</strong>.</p>',
+    );
+  });
+
   it('keeps the words of a link to a file, without the link', () => {
     expect(markdown('See [the format](docs/FORMAT.md) and [a site](https://a.example).')).toBe(
       '<p>See the format and <a href="https://a.example">a site</a>.</p>',

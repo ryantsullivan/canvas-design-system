@@ -411,6 +411,8 @@ dialog button {
   align-self: start;
   font-size: 0.9375rem;
   line-height: 1.35;
+  max-height: calc(100vh - 7rem);
+  overflow-y: auto;
 }
 .guide > nav div + div {
   margin-top: 1.25rem;
@@ -551,6 +553,8 @@ dialog img {
   }
   .guide > nav {
     position: static;
+    max-height: none;
+    overflow-y: visible;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1.5rem;

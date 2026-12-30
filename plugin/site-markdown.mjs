@@ -14,23 +14,24 @@ export const escape = (text) =>
 /** Keys to press, which are no code: `Ctrl K`, `Shift+F10`, `W`. */
 const KEYS = /^((Ctrl|Alt|Shift|Cmd|Option)[ +].+|Enter|Escape|Tab|F\d+|[A-Z]|[\][=,.0-])$/;
 
-/** Words within a line. @param {string} text @returns {string} */
-export const inline = (text) =>
-  text
-    .split(/(`[^`]+`)/)
-    .map((part) =>
-      /^`[^`]+`$/.test(part)
-        ? KEYS.test(part.slice(1, -1))
-          ? `<kbd>${escape(part.slice(1, -1))}</kbd>`
-          : `<code>${escape(part.slice(1, -1))}</code>`
-        : escape(part)
-            .replace(/\[([^\]]*)\]\((https:[^)\s]+)\)/g, '<a href="$2">$1</a>')
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>'),
-    )
-    .join('')
-    // Bold words can hold code, which the split above took apart.
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+/** The code of a part between backticks. @param {string} words */
+const coded = (words) => {
+  const tag = KEYS.test(words) ? 'kbd' : 'code';
+  return `<${tag}>${escape(words)}</${tag}>`;
+};
+
+/** Words within a line. Code is set aside first, so that nothing in it is read as Markdown. @param {string} text */
+export const inline = (text) => {
+  /** @type {string[]} */
+  const codes = [];
+  return escape(
+    text.replace(/`([^`]+)`/g, (_, /** @type {string} */ words) => `\0${codes.push(words) - 1}\0`),
+  )
+    .replace(/\[([^\]]*)\]\((https:[^)\s]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\0(\d+)\0/g, (_, n) => coded(codes[Number(n)] ?? ''));
+};
 
 const FENCE = /^```(\w*)\s*$/;
 const ITEM = /^(?:([-*])|\d+\.) +/;

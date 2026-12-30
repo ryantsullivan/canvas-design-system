@@ -316,6 +316,8 @@ ${markdown(section('Good to know').body).replace('<ul>', '<ul class="limits">')}
   const fonts = join(design, 'engine/crates/canvas-look/fonts');
   copies['fonts/inter.woff2'] = join(fonts, 'inter-latin-wght-normal.woff2');
   copies['fonts/mono.woff2'] = join(fonts, 'jetbrains-mono-latin-wght-normal.woff2');
+  for (const font of ['inter', 'jetbrains-mono'])
+    copies[`fonts/LICENSE-${font}.txt`] = join(fonts, `LICENSE-${font}.txt`);
   copies['icon.svg'] = join(design, `plugin-icons/${name}.svg`);
   copies['tokens.css'] = join(design, 'src/styles/tokens.css');
 

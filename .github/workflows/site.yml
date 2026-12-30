@@ -5,6 +5,11 @@ name: Documentation site
 # the site, so one that no longer fits the README is found before it is merged.
 on:
   workflow_call:
+    inputs:
+      builder:
+        description: The full commit of canvas-design-system to build with, the same as in the caller's `uses`
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -21,6 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ryantsullivan/canvas-design-system
+          ref: ${{ inputs.builder }}
           path: design
       - uses: actions/setup-node@v4
         with:
