@@ -520,7 +520,11 @@ async fn context(
         // It can take a while in a large project, and nobody waits for it, also not the engine as it ends.
         // One look is enough at a time.
         static LOOKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        std::thread::spawn(move || LOOKS.try_lock().map(|_one| tidy(&project)));
+        std::thread::spawn(move || {
+            if let Ok(_one) = LOOKS.try_lock() {
+                tidy(&project);
+            }
+        });
     }
     let (path, folder) = done.map_err(|e| failed(e.to_string()))?.map_err(|e| {
         let ToolError(why) = failed(e.to_string());
