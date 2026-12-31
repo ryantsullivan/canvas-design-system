@@ -262,6 +262,62 @@ export default";
 }
 
 #[test]
+fn what_comes_along_as_shown_runs_in_the_other_file() {
+    let into = "export default () => <div data-dc-id=\"root\" />;\n";
+    let shown = |code: &str, sample| {
+        canvas_tsx::copy_shown("a.tsx", code, &["n".into()], into, sample)
+            .map(|copied| paste(&copied, into, "root"))
+    };
+    // A prop after the one that it goes by.
+    let count = "export default ({ rows = [1, 2], count = rows.length }) => (
+  <div data-dc-id=\"root\"><p data-dc-id=\"n\">{count}</p></div>
+);
+";
+    let out = shown(count, None).unwrap();
+    assert!(out.contains("const rows = [1, 2];\n\nconst count = rows.length;"), "{out}");
+
+    // The sample that shows, and never another one.
+    let sets = |samples: &str| {
+        format!(
+            "const week = [1];
+const none = [];
+export const samples = {samples};
+export default ({{ sample = samples.week }}) => (
+  <div data-dc-id=\"root\"><p data-dc-id=\"n\">{{sample.length}}</p></div>
+);
+"
+        )
+    };
+    let out = shown(&sets("{ week, none }"), Some("none")).unwrap();
+    assert!(out.contains("const sample = [];") && !out.contains("[1]"), "{out}");
+    let out = shown(&sets("{ week, ...{ none } }"), Some("none")).unwrap();
+    assert!(out.contains("const sample = samples[\"none\"];"), "{out}");
+    assert!(out.contains("const samples = {"), "{out}");
+
+    // A hook only runs in a component.
+    let hook = "import { useId } from 'react';
+export default ({ id = useId() }) => (
+  <div data-dc-id=\"root\"><p data-dc-id=\"n\" id={id} /></div>
+);
+";
+    assert!(matches!(shown(hook, None), Err(EditError::Refused(r)) if r.reason == Reason::Scope));
+}
+
+#[test]
+fn a_new_name_leaves_the_keys_of_types_alone() {
+    let from = "const label = 'm';
+function Card(p: { label: string }) { return <b>{p.label}{label}</b>; }
+export default () => <div data-dc-id=\"root\"><Card data-dc-id=\"n\" label=\"a\" /></div>;
+";
+    let into = "const label = 1;\nexport default () => <div data-dc-id=\"root\">{label}</div>;\n";
+    let out = paste(&copy_elements("a.tsx", from, &["n".into()], into).unwrap(), into, "root");
+    assert!(
+        out.contains("function Card(p: { label: string }) { return <b>{p.label}{label2}</b>; }"),
+        "{out}"
+    );
+}
+
+#[test]
 fn what_a_loop_draws_is_copied_with_its_loop() {
     let copied = street("house", STREET).unwrap();
     assert_eq!(copied.elements[0].ids["house"], "house-2");
