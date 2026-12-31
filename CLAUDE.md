@@ -38,6 +38,9 @@ TypeScript and CSS sources through `package.json` `exports`, so there is no buil
   `engine/crates/canvas-talk` has comment threads and the hook that wakes Claude for one.
   `engine/crates/canvas-source` reads data files (CSV, JSON, Parquet, Excel), with `canvas-values` and `canvas-data`
   below it, and `canvas-tables` makes them into tables for the metrics engine.
+  `engine/crates/step-run` runs SQL steps on DuckDB, keeps their rows and hands results over, and
+  `engine/crates/step-plan` is the list of steps it takes (`docs/STEP-RUN.md`). Both know nothing of a canvas.
+  Their tests need DuckDB once: `node plugin/duckdb.mjs`.
 - `plugin-icons/`: the icon of each canvas plugin, one matching set (see `README.md`).
 - `plugin/`: what the plugins share outside the page: the file that starts the engine on each system, the
   release and check scripts, and the helper with which tests start an engine. Plain JavaScript with types in

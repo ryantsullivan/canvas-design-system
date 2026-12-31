@@ -2,7 +2,7 @@ name: Engine
 
 # The shared Rust engine in engine/. Builds the static Linux binary, runs the tests and clippy, and
 # proves a binary starts and answers with networking switched off. On Windows it runs the tests that
-# meet the system: processes, files, pages and kits.
+# meet the system: processes, files, pages, kits and SQL steps.
 # Only for changes that reach it, since these jobs take long. It can also be started by hand.
 on:
   pull_request:
@@ -13,6 +13,7 @@ on:
       - 'tokens/**'
       - 'test/fixtures/**'
       - 'scripts/calc-parity.mjs'
+      - 'plugin/duckdb.*'
       - '.github/workflows/engine.yml'
   push:
     branches: [main]
@@ -55,10 +56,13 @@ jobs:
       # The runner has Chrome. Without ffmpeg the tests that write a video only say so.
       - name: ffmpeg
         run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg)
-      - run: cargo test --locked
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # In the one version that step-run is made for, checked against the sums in plugin/duckdb.json.
+      - name: DuckDB
+        run: node ../plugin/duckdb.mjs
+      - run: cargo test --locked
       - name: Finds kits where Claude Code installs them
         run: |
           npm install --global @anthropic-ai/claude-code@2.1.354
@@ -78,11 +82,11 @@ jobs:
           done
       - name: Starts with no network
         run: sudo unshare --net -- sh -c 'ip link set lo up && target/x86_64-unknown-linux-musl/release/examples/notes-engine --self-check'
-      # Only a canvas that depends on canvas-calc, canvas-tsx, canvas-look, canvas-browser, canvas-motion, canvas-sound, canvas-talk or canvas-source should carry them.
-      - name: The engine alone has no calculation, metrics, data files, compiler or renderer in it
+      # Only a canvas that depends on canvas-calc, canvas-tsx, canvas-look, canvas-browser, canvas-motion, canvas-sound, canvas-talk, canvas-source or step-run should carry them.
+      - name: The engine alone has no calculation, metrics, data files, compiler, renderer or SQL in it
         run: |
           cargo tree --locked -p canvas-engine -e normal,build > tree.txt
-          ! grep -E 'ironcalc|canvas-calc|canvas-metrics|canvas-model|swc|canvas-tsx|boa|takumi|canvas-look|canvas-browser|canvas-motion|canvas-sound|canvas-talk|canvas-chart|symphonia|canvas-values|canvas-data|canvas-source|canvas-tables|parquet' tree.txt
+          ! grep -E 'ironcalc|canvas-calc|canvas-metrics|canvas-model|swc|canvas-tsx|boa|takumi|canvas-look|canvas-browser|canvas-motion|canvas-sound|canvas-talk|canvas-chart|symphonia|canvas-values|canvas-data|canvas-source|canvas-tables|parquet|step-run|step-plan' tree.txt
 
   windows:
     name: Engine on Windows
@@ -105,12 +109,18 @@ jobs:
             ~/.cargo/git
             engine/target
           key: engine-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock') }}
-      - run: cargo clippy --locked -p canvas-engine -p canvas-look -p canvas-browser -p canvas-motion --all-targets -- -D warnings
+      - run: cargo clippy --locked -p canvas-engine -p canvas-look -p canvas-browser -p canvas-motion -p step-run --all-targets -- -D warnings
       # Without ffmpeg the tests that write a video only say so. The runner has Chrome.
       - name: ffmpeg
         shell: bash
         run: command -v ffmpeg || choco install ffmpeg --yes --no-progress
-      - run: cargo test --locked --no-fail-fast -p canvas-engine -p canvas-look -p canvas-browser -p canvas-motion
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # In the one version that step-run is made for, checked against the sums in plugin/duckdb.json.
+      - name: DuckDB
+        run: node ../plugin/duckdb.mjs
+      - run: cargo test --locked --no-fail-fast -p canvas-engine -p canvas-look -p canvas-browser -p canvas-motion -p step-run
       - name: A binary starts and needs nothing but Windows
         shell: bash
         run: |
