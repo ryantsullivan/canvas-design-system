@@ -86,7 +86,8 @@ describe('the documentation site', () => {
       const [released] = pages(`Run:\n\n\`\`\`sh\nclaude plugin install a\n\`\`\`\n\n${NEEDS}`);
       expect(released).toContain('claude plugin install a');
       expect(released).not.toContain('not released yet');
-      expect(() => pages(NEEDS)).toThrow('There is no install command');
+      for (const lost of [NEEDS, `Run:\n\n\`\`\`bash\nclaude plugin install a\n\`\`\`\n\n${NEEDS}`])
+        expect(() => pages(lost)).toThrow('There is no install command');
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }

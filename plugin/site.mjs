@@ -286,9 +286,10 @@ export function build(repo, { onePage = false } = {}) {
     paragraphs.find((text) => /^(It needs|You need|It runs on)/.test(text)),
     'paragraph under Install that says what the plugin needs',
   );
-  // A plugin without a release has no commands yet. The paragraph before what it needs says so.
+  // A plugin without a release has no commands yet. Its README has to say so, or the commands have gone missing.
   const commands = /```sh\n([^]*?)```/.exec(install)?.[1]?.trim();
-  if (!commands && (!how || how === needs)) throw new Error('There is no install command');
+  if (!commands && !/^There is no release\b/.test(how))
+    throw new Error('There is no install command');
   const first = section(/^Your first /);
   const steps = first.body.slice(0, first.body.search(/\n\n(?=[^\s\d])/));
   // What stands under a heading of its own there, such as templates, goes with the other ways to begin.
