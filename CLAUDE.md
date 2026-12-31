@@ -28,6 +28,9 @@ TypeScript and CSS sources through `package.json` `exports`, so there is no buil
   one's JavaScript, run `pnpm look:runtime`.
   `engine/crates/canvas-sound` mixes the sound of a clip (`docs/SOUND.md`).
   `engine/crates/canvas-talk` has comment threads and the hook that wakes Claude for one.
+  `engine/crates/step-run` runs SQL steps on DuckDB, keeps their rows and hands results over, and
+  `engine/crates/step-plan` is the list of steps it takes (`docs/STEP-RUN.md`). Both know nothing of a canvas.
+  Their tests need DuckDB once: `node plugin/duckdb.mjs`.
 - `plugin-icons/`: the icon of each canvas plugin, one matching set (see `README.md`).
 - `plugin/`: what the plugins share outside the page: the file that starts the engine on each system, the
   release and check scripts, and the helper with which tests start an engine. Plain JavaScript with types in

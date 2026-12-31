@@ -16,6 +16,7 @@ way changes it here.
 | Names that Windows refuses or takes for another      | `os::name_problem` and `os::spelled_otherwise` in the engine   |
 | The Claude process that a hook belongs to            | `canvas_engine::process::Process`, on both systems             |
 | Replacing a file that another program has open       | `docs::write_atomic` and `os::replace` in the engine           |
+| DuckDB and its Excel reader, for each system         | `node plugin/duckdb.mjs <folder> <system>`, such as win32-x64  |
 | Finding and starting ffmpeg and Chromium             | `canvas-motion`                                                |
 
 ## The release and check scripts
